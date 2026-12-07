@@ -1,0 +1,158 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id               String          @id @default(uuid())
+  supabaseId       String?         @unique
+  name             String?
+  avatarUrl        String?
+  email            String          @unique
+  passwordHash     String?
+  authProvider     String          @default("CREDENTIALS")
+  resetToken       String?         @unique
+  resetTokenExpiry DateTime?
+  role             Role            @default(USER)
+  personalContext  String?
+  tier             Tier            @default(FREE)
+  promptLimit      Int             @default(10)
+  proExpiresAt     DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  chats            Chat[]
+  messages         ChatHistory[]
+  promptUsages     PromptUsage[]
+  searchLogs       SearchLog[]
+  transactions     Transaction[]
+  trendingIssues   TrendingIssue[]
+}
+
+model Chat {
+  id        String        @id @default(uuid())
+  userId    String
+  title     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  ChatHistory[]
+}
+
+model ChatHistory {
+  id        String   @id @default(uuid())
+  userId    String
+  chatId    String
+  role      Role
+  content   String
+  createdAt DateTime @default(now())
+  chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Catatan pemakaian kuota pertanyaan. Sengaja TIDAK terhubung ke Chat, sehingga menghapus
+// riwayat chat tidak mengembalikan kuota harian (sebelumnya kuota dihitung dari ChatHistory).
+model PromptUsage {
+  id           String   @id @default(uuid())
+  userId       String
+  createdAt    DateTime @default(now())
+  model        String?
+  mode         String?
+  inputTokens  Int?
+  outputTokens Int?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// Status ketersediaan model (dibagi antar instance server) untuk halaman Penggunaan
+model ModelStatus {
+  model             String    @id
+  provider          String
+  limitRequests     Int?
+  remainingRequests Int?
+  limitTokens       Int?
+  remainingTokens   Int?
+  resetTokens       String?
+  observedAt        DateTime?
+  cooldownUntil     DateTime?
+  cooldownReason    String?
+  updatedAt         DateTime  @updatedAt
+}
+
+model Transaction {
+  id         String            @id @default(uuid())
+  orderId    String            @unique
+  userId     String
+  amount     Int
+  status     TransactionStatus @default(PENDING)
+  paymentUrl String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Regulation {
+  id          String   @id @default(uuid())
+  title       String
+  description String?
+  fileUrl     String
+  filePath    String?
+  fileName    String?
+  fileSize    Int?
+  isProcessed Boolean  @default(false)
+  category    String?
+  content     String?
+  viewCount   Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([viewCount(sort: Desc)])
+}
+
+model TrendingIssue {
+  id          String   @id @default(uuid())
+  title       String
+  description String
+  publishDate DateTime @default(now())
+  newsLink    String?
+  location    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+  author      User?    @relation(fields: [createdBy], references: [id])
+}
+
+model SearchLog {
+  id        String   @id @default(uuid())
+  query     String
+  userId    String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+  @@index([query, createdAt])
+}
+
+enum Tier {
+  FREE
+  PRO
+}
+
+enum Role {
+  USER
+  ADMIN
+  AI
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}

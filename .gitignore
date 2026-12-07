@@ -1,0 +1,70 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing (hasil generate otomatis, tidak perlu di-commit)
+/coverage
+/test-results/
+/playwright-report/
+/junit.xml
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+.vscode/
+*.txt
+*.html
+*.py
+# Pengecualian: penjelasan isi folder dan skrip evaluasi Ragas (bukti evaluasi)
+!README.txt
+!tests/evaluasi/ragas/*.py
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/app/generated/prisma
+
+/data/
+
+# Dataset & Raw Files
+golden-dataset/
+*.pdf
+ragas_eval/
+
+# Evaluasi Ragas (virtualenv & cache Python lokal)
+tests/evaluasi/ragas/.venv/
+__pycache__/
+CLAUDE.md
+AGENTS.md
+
+# Arsip lokal (tidak di-commit)
+docs/ppl2/Revisi_Doktek_*.zip
