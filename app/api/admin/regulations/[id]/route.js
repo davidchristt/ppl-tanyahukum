@@ -69,3 +69,45 @@ export async function PATCH(req, { params }) {
     );
   }
 }
+
+export async function GET(req, { params }) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.error) return auth.error;
+
+    const { id } = await params;
+
+    if (!id) {
+      return NextResponse.json(
+        { error: "ID regulasi wajib disertakan" },
+        { status: 400 }
+      );
+    }
+
+    const regulation = await prisma.regulation.findUnique({
+      where: { id },
+    });
+
+    if (!regulation) {
+      return NextResponse.json(
+        { error: "Dokumen tidak ditemukan" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        data: regulation,
+        message: "Berhasil mengambil detail regulasi",
+      },
+      { status: 200 }
+    );
+  } catch (error) {
+    console.error("Error fetching regulation detail:", error);
+
+    return NextResponse.json(
+      { error: "Gagal mengambil detail dokumen" },
+      { status: 500 }
+    );
+  }
+}

@@ -4,7 +4,10 @@ import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import AdminDataItem from "./AdminDataItem";
 import AdminDataModal from "./AdminDataModal";
-import AdminDocDetailModal from "./AdminDocDetailModal";
+// import AdminDocDetailModal from "./AdminDocDetailModal"; uas
+
+//uas
+import { useRouter } from "next/navigation";
 
 const CATEGORIES = [
   "Semua",
@@ -17,12 +20,15 @@ const CATEGORIES = [
 ];
 
 export default function AdminDataList() {
+  //uas
+  const router = useRouter();
+
   const [data, setData] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [itemToDelete, setItemToDelete] = useState(null);
-  const [viewingItem, setViewingItem] = useState(null);
+  // const [viewingItem, setViewingItem] = useState(null); uas
   const [mounted, setMounted] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -252,7 +258,7 @@ export default function AdminDataList() {
                   item={item} 
                   onDelete={() => setItemToDelete(item)} 
                   onEdit={() => handleEdit(item)}
-                  onView={() => setViewingItem(item)}
+                  onView={() => router.push(`/admin/data/${item.id}`)}
                 />
               ))
             )}
@@ -291,7 +297,7 @@ export default function AdminDataList() {
         document.body
       )}
 
-      {/* DOCUMENT DETAIL MODAL */}
+      {/* DOCUMENT DETAIL MODAL
       {mounted && viewingItem && (
         <AdminDocDetailModal
           item={viewingItem}
@@ -299,7 +305,7 @@ export default function AdminDataList() {
           onEdit={() => { setViewingItem(null); handleEdit(viewingItem); }}
           onDelete={() => { setViewingItem(null); setItemToDelete(viewingItem); }}
         />
-      )}
+      )} */}
 
       {/* DELETE CONFIRMATION MODAL */}
       {mounted && itemToDelete && createPortal(
