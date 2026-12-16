@@ -1,50 +1,52 @@
+
+# Nama workflow yang akan ditampilkan di GitHub Actions
 name: Node.js CI
 
+# Menentukan kapan workflow dijalankan secara otomatis
 on:
+  # Ketika ada push ke branch uas/<NPM>
   push:
-    branches: [ "**" ] # Jalan di semua branch
+    branches:
+      - 'uas/**'
+
+  # Ketika ada pull request menuju branch uas/<NPM>
   pull_request:
-    branches: [ "**" ]
+    branches:
+      - 'uas/**'
 
 jobs:
   build:
+    # Menggunakan server Ubuntu yang disediakan GitHub
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Use Node.js 20.x
-      uses: actions/setup-node@v4
-      with:
-        node-version: 20.x
-        cache: 'npm'
+      # Mengambil source code dari repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Install dependencies
-      run: npm install --legacy-peer-deps
+      # Menyiapkan Node.js versi 20
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: npm
 
-    - name: Generate Prisma
-      # Wajib agar build tidak error
-      env:
-        DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        DIRECT_URL: ${{ secrets.DIRECT_URL }}
-      run: npx prisma generate
+      # Menginstal seluruh dependency berdasarkan package-lock.json
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
 
-    - name: Build
-      # Memasukkan semua secret yang sudah kamu buat di GitHub
-      env:
-        DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        DIRECT_URL: ${{ secrets.DIRECT_URL }}
-        GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
-        GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-        PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
-        PINECONE_INDEX: ${{ secrets.PINECONE_INDEX }}
-        PINECONE_INDEX_V2: ${{ secrets.PINECONE_INDEX_V2 }}
-        LLAMAPARSE_API_KEY: ${{ secrets.LLAMAPARSE_API_KEY }}
-        VOYAGEAI_API_KEY: ${{ secrets.VOYAGEAI_API_KEY }}
-        MIDTRANS_SERVER_KEY: ${{ secrets.MIDTRANS_SERVER_KEY }}
-        MIDTRANS_CLIENT_KEY: ${{ secrets.MIDTRANS_CLIENT_KEY }}
-        NEXT_PUBLIC_MIDTRANS_CLIENT_KEY: ${{ secrets.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY }}
-      run: npm run build --if-present
+      # Menghasilkan Prisma Client berdasarkan schema Prisma
+      - name: Generate Prisma
+        run: npx prisma generate
 
-    # - run: npm test  <-- Aktifkan jika kamu punya file test (Jest/Vitest)
+      # Memeriksa kualitas dan konsistensi penulisan kode
+      - name: Run Lint
+        run: npm run lint
+
+      # Memastikan aplikasi berhasil dikompilasi
+      - name: Run Build
+        run: npm run build
+
+      # Menjalankan automated test untuk memeriksa fungsi aplikasi
+      - name: Run Automated Tests
+        run: npm run test:unit:ci
