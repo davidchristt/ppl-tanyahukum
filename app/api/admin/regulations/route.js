@@ -18,7 +18,6 @@ export async function GET(req) {
     const skip = (page - 1) * limit;
 
     const whereClause = {
-      // Di admin, kita mungkin ingin menampilkan semua data (termasuk yg isActive: false jika ada)
       ...(search && { title: { contains: search, mode: "insensitive" } }),
       ...(category && { category: category }),
     };
@@ -28,7 +27,6 @@ export async function GET(req) {
         where: whereClause,
         skip: skip,
         take: limit,
-        // Admin biasanya lebih butuh melihat data yang baru saja ditambahkan
         orderBy: { createdAt: "desc" },
       }),
       prisma.regulation.count({ where: whereClause })
@@ -55,7 +53,7 @@ export async function GET(req) {
   }
 }
 
-// POST: Input dokumen hukum baru (TETAP DIPERTAHANKAN UNTUK ADMIN)
+// POST: Input dokumen hukum baru + catat AuditLog CREATE
 export async function POST(req) {
   try {
     const auth = await requireAdmin();
@@ -71,7 +69,6 @@ export async function POST(req) {
       );
     }
 
-    // Cegah URL berbahaya (mis. javascript:) tersimpan dan dibuka user
     if (!isSafeHttpUrl(fileUrl)) {
       return NextResponse.json({ error: "Link file harus berupa URL http/https" }, { status: 400 });
     }
@@ -85,6 +82,14 @@ export async function POST(req) {
         fileName: fileName || null,
         fileSize: fileSize ? parseInt(fileSize) : null,
         isActive: true,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        regulationId: newRegulation.id,
+        userId: auth.session?.userId || auth.user?.id || "admin",
+        action: "CREATE",
       },
     });
 

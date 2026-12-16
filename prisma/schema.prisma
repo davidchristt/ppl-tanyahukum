@@ -156,3 +156,12 @@ enum TransactionStatus {
   SUCCESS
   FAILED
 }
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  regulationId String
+  userId       String
+  action       String   // "CREATE" | "UPDATE" | "DELETE"
+  createdAt    DateTime @default(now())
+}
+
