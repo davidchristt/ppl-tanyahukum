@@ -1,11 +1,32 @@
+// File ini berisi AboutModal: pop-up sambutan "Selamat Datang di TanyaHukum" untuk
+// pengunjung yang BELUM login. Isinya penjelasan singkat aplikasi, nama pengembang,
+// tombol Daftar/Masuk, dan pilihan "Jangan tampilkan lagi" (disimpan di localStorage).
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * AboutModal — pop-up perkenalan aplikasi yang muncul otomatis untuk tamu (belum login).
+ * Dipakai oleh: app/(chat)/chatbot/page.js.
+ * Props:
+ *  - onOpenAuth: fungsi untuk membuka pop-up login/daftar, menerima mode ("login" | "register").
+ *    Di chatbot/page.js fungsi ini mengirim event "open-auth" yang didengar AppShell.
+ * State:
+ *  - isOpen: true = pop-up tampil.
+ *  - dontShowAgain: true jika kotak "Jangan tampilkan lagi" dicentang.
+ *  - mounted: true setelah komponen tampil di browser (syarat aman memakai createPortal).
+ * Alur:
+ *  1. Saat pertama tampil, cek localStorage: jika belum ada "user" dan "hide_about_modal" bukan "true", buka pop-up.
+ *  2. Selama terbuka, scroll halaman dikunci.
+ *  3. "Daftar"/"Masuk" → handleAction: tutup pop-up lalu buka formulir auth.
+ *  4. "Nanti Saja" / tombol X → handleClose.
+ *  5. Jika "Jangan tampilkan lagi" dicentang, simpan hide_about_modal = "true" agar tidak muncul lagi.
+ */
 export default function AboutModal({ onOpenAuth }) {
   const [isOpen, setIsOpen] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [mounted, setMounted] = useState(false);
 
+  // [] → hanya sekali saat komponen muncul. localStorage hanya bisa dibaca di browser, makanya dibaca di sini.
   useEffect(() => {
     setMounted(true);
     const hideAboutModal = localStorage.getItem("hide_about_modal");
@@ -18,6 +39,7 @@ export default function AboutModal({ onOpenAuth }) {
   }, []);
 
   // Lock scroll when modal is open
+  // Jalan ulang setiap isOpen berubah. Cleanup (return) mengembalikan scroll saat pop-up ditutup.
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = "hidden";
@@ -27,6 +49,13 @@ export default function AboutModal({ onOpenAuth }) {
     }
   }, [isOpen]);
 
+  /**
+   * handleClose — menutup pop-up tanpa membuka formulir login/daftar.
+   * Dipakai oleh: tombol "Nanti Saja" dan tombol X di pojok kanan atas.
+   * Alur:
+   *  1. Jika "Jangan tampilkan lagi" dicentang, simpan hide_about_modal = "true" di localStorage.
+   *  2. Tutup pop-up.
+   */
   const handleClose = () => {
     if (dontShowAgain) {
       localStorage.setItem("hide_about_modal", "true");
@@ -34,6 +63,14 @@ export default function AboutModal({ onOpenAuth }) {
     setIsOpen(false);
   };
 
+  /**
+   * handleAction — menutup pop-up lalu membuka formulir login atau daftar.
+   * Dipakai oleh: tombol "Daftar" (mode "register") dan "Masuk" (mode "login").
+   * Alur:
+   *  1. Jika "Jangan tampilkan lagi" dicentang, simpan hide_about_modal = "true".
+   *  2. Tutup pop-up.
+   *  3. Panggil onOpenAuth(mode) agar AuthModal terbuka dengan formulir yang sesuai.
+   */
   const handleAction = (mode) => {
     if (dontShowAgain) {
       localStorage.setItem("hide_about_modal", "true");
@@ -44,6 +81,8 @@ export default function AboutModal({ onOpenAuth }) {
 
   if (!isOpen || !mounted) return null;
 
+  // createPortal: tampilkan pop-up langsung di <body> agar berada di lapisan paling atas.
+  // Catatan: berbeda dengan modal lain, klik di latar gelap TIDAK menutup pop-up ini.
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-md transition-all duration-500 animate-in fade-in">
       <div 

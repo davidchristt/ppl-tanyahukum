@@ -2,13 +2,40 @@
 
 import { useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+// File ini berisi Header: bilah atas halaman pengguna (logo/judul di kiri, tombol Masuk/Daftar
+// atau tombol langganan PRO di kanan). Judul & ikon berubah sesuai alamat halaman (pathname).
 
+/**
+ * Header — bilah atas halaman pengguna biasa.
+ * Dipakai oleh: app/(dashboard)/dashboard/page.js, app/(data)/pusat-data/page.js, app/profile/page.js,
+ *   components/features/data/DataPage.jsx, components/features/chat/ChatArea.jsx.
+ *   Saat dipasang lewat AppShell (prop header), props onOpenSubscription/onOpenAuth disuntikkan oleh
+ *   AppShell memakai React.cloneElement.
+ * Props:
+ *  - onOpenSubscription: fungsi untuk membuka daftar paket langganan (opsional).
+ *  - onOpenAuth: fungsi (mode) untuk membuka modal login/daftar (opsional).
+ *  (ChatArea juga mengirim prop "user", tetapi Header tidak memakainya; Header membaca user sendiri.)
+ * State:
+ *  - user: data user dari localStorage (null = belum login).
+ * Alur:
+ *  1. Baca user dari localStorage dan perbarui setiap ada event "auth-change".
+ *  2. Tentukan judul & ikon berdasarkan pathname.
+ *  3. Tampilkan tombol sesuai kondisi: belum login / user FREE / user PRO.
+ */
 export default function Header({ onOpenSubscription, onOpenAuth }) {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState(null);
 
+  // Jalan sekali saat Header tampil; lalu membaca ulang user setiap event "auth-change".
   useEffect(() => {
+    /**
+     * loadUser — membaca data user dari localStorage ke state.
+     * Dipakai oleh: efek ini (sekali saat awal) dan pendengar event "auth-change".
+     * Alur:
+     *  1. Ambil string "user" dari localStorage.
+     *  2. Jika ada, ubah dari teks JSON ke objek; jika tidak ada, set null.
+     */
     const loadUser = () => {
       const stored = localStorage.getItem("user");
       setUser(stored ? JSON.parse(stored) : null);
@@ -18,6 +45,7 @@ export default function Header({ onOpenSubscription, onOpenAuth }) {
 
     window.addEventListener("auth-change", loadUser);
 
+    // Cleanup: lepas pendengar event saat Header hilang dari layar.
     return () => {
       window.removeEventListener("auth-change", loadUser);
     };
@@ -45,6 +73,13 @@ export default function Header({ onOpenSubscription, onOpenAuth }) {
   // =========================
   // HANDLER
   // =========================
+  /**
+   * handleOpenSubscription — membuka daftar paket langganan.
+   * Dipakai oleh: tombol "Konsultasi Pro" (user FREE).
+   * Alur:
+   *  1. Jika induk memberi onOpenSubscription → panggil itu (membuka modal).
+   *  2. Jika tidak → pindah ke halaman /subscription.
+   */
   const handleOpenSubscription = () => {
     if (onOpenSubscription) {
       onOpenSubscription();
@@ -53,6 +88,15 @@ export default function Header({ onOpenSubscription, onOpenAuth }) {
     }
   };
 
+  /**
+   * handleOpenAuth — membuka modal login atau daftar.
+   * Dipakai oleh: tombol "Masuk" (mode "login") dan "Daftar" (mode "register").
+   * Alur:
+   *  1. Jika induk memberi onOpenAuth → panggil dengan mode.
+   *  2. Jika tidak → pindah ke /login.
+   * Catatan: folder app/ saat ini tidak punya halaman /login, jadi cadangan ini kemungkinan
+   *   berakhir di halaman 404. Dalam praktik Header selalu diberi onOpenAuth oleh AppShell/ChatArea.
+   */
   const handleOpenAuth = (mode) => {
     if (onOpenAuth) {
       onOpenAuth(mode);
@@ -114,6 +158,7 @@ export default function Header({ onOpenSubscription, onOpenAuth }) {
         )}
 
         {/* ===== USER PRO ===== */}
+        {/* Tombol PRO langsung memanggil onOpenSubscription (tanpa cadangan ke /subscription). */}
         {user && user.tier === "PRO" && (
           <button
             data-tour="subscription"

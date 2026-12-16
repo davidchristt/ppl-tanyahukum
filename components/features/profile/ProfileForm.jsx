@@ -1,8 +1,27 @@
 "use client";
+// File ini berisi ProfileForm: formulir pengaturan akun versi halaman penuh (/profile).
+// Pengguna bisa mengganti nama dan "Konteks Personal" (catatan tambahan untuk AI);
+// email hanya ditampilkan (tidak bisa diubah di sini).
 
 import { useEffect, useState } from "react";
 import { getProfile, updateProfile } from "@/lib/client/profile";
 
+/**
+ * ProfileForm — formulir untuk melihat dan menyimpan nama serta konteks personal pengguna.
+ * Dipakai oleh: app/profile/page.js.
+ * Props:
+ *  - onClose: diterima tetapi tidak dipakai di dalam komponen ini.
+ * State:
+ *  - form: objek berisi isi kolom { name, email, personalContext }.
+ *  - loading: true selama proses simpan (tombol dinonaktifkan + spinner).
+ *  - error: pesan kesalahan ("" = tidak ada).
+ *  - success: true selama 3 detik setelah simpan berhasil (pesan hijau tampil).
+ * Alur:
+ *  1. Saat pertama tampil, ambil profil dari server dan isi formulir.
+ *  2. Setiap ketikan memperbarui `form` lewat handleChange.
+ *  3. Klik "Simpan Perubahan" → handleSubmit mengirim nama & konteks ke server.
+ *  4. Nama baru disalin ke localStorage dan diumumkan lewat event "auth-change".
+ */
 export default function ProfileForm({ onClose }) {
   const [form, setForm] = useState({
     name: "",
@@ -17,7 +36,19 @@ export default function ProfileForm({ onClose }) {
   // ==============================
   // LOAD DATA
   // ==============================
+  // Array dependensi kosong [] → efek ini hanya jalan sekali, saat formulir pertama kali tampil.
   useEffect(() => {
+    /**
+     * load — mengambil data profil dari server lalu mengisinya ke formulir.
+     * Dipakai oleh: useEffect di atas (dipanggil sekali saat komponen muncul).
+     * API: getProfile → GET /api/profile (memakai cookie login),
+     *   balasan { id, name, email, avatarUrl, tier, promptLimit, personalContext, proExpiresAt, ... }.
+     * Alur:
+     *  1. Minta data profil.
+     *  2. Isi form; nilai kosong/null diganti "" agar input tidak error.
+     *  3. Jika gagal, tampilkan pesan error.
+     * Catatan: fungsi async dibuat di dalam useEffect karena callback useEffect sendiri tidak boleh async.
+     */
     const load = async () => {
       try {
         const data = await getProfile();
@@ -37,8 +68,18 @@ export default function ProfileForm({ onClose }) {
   // ==============================
   // HANDLE CHANGE
   // ==============================
+  /**
+   * handleChange — memperbarui satu kolom di state `form` setiap kali pengguna mengetik.
+   * Dipakai oleh: <input name="name"> dan <textarea name="personalContext"> (onChange).
+   * Alur:
+   *  1. Ambil atribut `name` (nama kolom) dan `value` (isi baru) dari elemen yang diketik.
+   *  2. Salin isi form lama (...prev) lalu timpa hanya kolom tersebut.
+   * Catatan: [name]: value artinya nama properti diambil dari isi variabel `name`,
+   *   jadi satu fungsi ini bisa dipakai untuk banyak kolom.
+   */
   const handleChange = (e) => {
     const { name, value } = e.target;
+    // prev = nilai form terbaru; dipakai agar kolom lain tidak hilang saat satu kolom diubah.
     setForm((prev) => ({
       ...prev,
       [name]: value,
@@ -48,6 +89,18 @@ export default function ProfileForm({ onClose }) {
   // ==============================
   // SUBMIT
   // ==============================
+  /**
+   * handleSubmit — menyimpan nama dan konteks personal ke server.
+   * Dipakai oleh: tombol "Simpan Perubahan" (onClick).
+   * API: updateProfile → PATCH /api/profile, body { name, personalContext },
+   *   balasan { message: "Profil berhasil diperbarui", user }. Gagal → { error }.
+   * Alur:
+   *  1. Tolak jika nama kosong (trim() membuang spasi di awal/akhir).
+   *  2. Nyalakan loading, hapus error & pesan sukses lama.
+   *  3. Kirim perubahan ke server.
+   *  4. Salin nama baru ke localStorage (field `name` dan `nama`) lalu kirim event "auth-change".
+   *  5. Tampilkan pesan sukses selama 3 detik. Loading dimatikan di finally.
+   */
   const handleSubmit = async () => {
     if (!form.name.trim()) {
       setError("Nama tidak boleh kosong");
@@ -77,6 +130,7 @@ export default function ProfileForm({ onClose }) {
       window.dispatchEvent(new Event("auth-change"));
       
       setSuccess(true);
+      // Sembunyikan lagi pesan sukses setelah 3000 ms (3 detik).
       setTimeout(() => setSuccess(false), 3000);
 
     } catch (err) {

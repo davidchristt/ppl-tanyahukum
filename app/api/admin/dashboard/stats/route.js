@@ -1,7 +1,31 @@
+// =====================================================================
+// Endpoint: /api/admin/dashboard/stats   (khusus ADMIN)
+// Method  : GET (statistik lengkap untuk halaman Dashboard Admin)
+// Ringkasan: menghitung jumlah user/dokumen/chat, pertumbuhan mingguan, dokumen populer & terbaru,
+//            isu terkini, tren pencarian setahun, dan sebaran kategori dokumen.
+// =====================================================================
 import { NextResponse } from "next/server";
 import prisma from '@/lib/prisma';
 import { requireAdmin } from '@/lib/security';
 
+/**
+ * [GET /api/admin/dashboard/stats] — mengirim semua angka & daftar untuk Dashboard Admin.
+ * Dipanggil oleh: app/admin/(dashboardAdmin)/page.js (fetch('/api/admin/dashboard/stats')).
+ * Input: tidak ada.
+ * Alur:
+ *  1. requireAdmin() → 401/403.
+ *  2. Siapkan batas waktu: awal hari ini, 7 hari lalu, 14 hari lalu, 1 tahun lalu.
+ *  3. Jalankan ±19 query sekaligus (Promise.all): count (menghitung baris), aggregate _sum
+ *     (menjumlahkan viewCount & fileSize), groupBy kategori, dan findMany untuk daftar.
+ *  4. Rekap SearchLog setahun menjadi jumlah pencarian per tanggal.
+ *  5. Hitung persentase pertumbuhan minggu ini vs minggu lalu (calcGrowth).
+ * Balasan: 200 { success: true, data: { cards, popularDocs, recentDocs, trendingIssues, searchTrends,
+ *   categoryDistribution, userDistribution } }; 401 / 403 { error };
+ *   500 { success: false, message: "Internal Server Error" }.
+ * Keamanan: dua lapis — middleware.js menolak request ke /api/admin tanpa token JWT ber-role ADMIN,
+ *   lalu requireAdmin() (lib/security.js) mengecek ulang role ADMIN langsung dari database
+ *   (401 bila belum login, 403 bila bukan admin).
+ */
 export async function GET() {
   try {
     const auth = await requireAdmin();
@@ -55,6 +79,7 @@ export async function GET() {
       // Category distribution
       prisma.regulation.groupBy({ by: ['category'], _count: { id: true }, where: { category: { not: null } } }),
       // Active users today (users who sent messages today)
+      // distinct: ['userId'] → satu baris per user, jadi panjang array = jumlah user aktif hari ini
       prisma.chatHistory.findMany({ where: { role: 'USER', createdAt: { gte: todayStart } }, select: { userId: true }, distinct: ['userId'] }),
     ]);
 
@@ -69,6 +94,7 @@ export async function GET() {
       .map(date => ({ date, searches: trendMap[date] }));
 
     // === COMPUTE GROWTH PERCENTAGES ===
+    // calcGrowth: persentase kenaikan/penurunan, mis. minggu lalu 10, minggu ini 15 → "+50%"
     const calcGrowth = (current, prev) => {
       if (prev === 0) return current > 0 ? "+100%" : "0%";
       const pct = Math.round(((current - prev) / prev) * 100);

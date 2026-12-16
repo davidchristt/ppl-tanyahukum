@@ -7,6 +7,11 @@ import { formatResetTime } from "./LimitNotice";
 // Pemilih model & mode jawaban di dalam kotak chat.
 // Atas: pilihan model. Bawah: pilihan mode (Kilat / Berpikir).
 // Semua memakai API tier gratis. id mode harus sama dengan MODE_CONFIG di app/api/chat/route.js.
+// (Catatan tambahan: saat ini daftar mode yang diterima server ada di CHAT_MODES, lib/modelRouter.js —
+//  route.js mengimpornya dari sana.)
+// Ringkas: tombol kecil di kotak chat → klik → menu pop-up berisi daftar model AI (atas) dan
+// mode Kilat/Berpikir (bawah). Model yang kuotanya habis ditandai merah dan tidak bisa dipilih.
+// BOLT & BRAIN = gambar ikon (petir & otak) untuk mode Kilat & Berpikir.
 const BOLT = <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />;
 const BRAIN = (
   <>
@@ -16,6 +21,8 @@ const BRAIN = (
 );
 
 // `model` = id model di server (lib/modelRouter.js), untuk mencocokkan status dari /api/usage.
+// Setiap model punya dua "id mode": modes.fast (Kilat) dan modes.think (Berpikir).
+// id mode inilah yang dikirim ke server sebagai `mode` saat bertanya.
 export const MODELS = [
   { key: "flash-lite", model: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", short: "3.5 Flash-Lite", provider: "Google", description: "Ringan & paling cepat", modes: { fast: "lite", think: "lite-think" } },
   { key: "flash-36", model: "gemini-3.6-flash", label: "Gemini 3.6 Flash", short: "3.6 Flash", provider: "Google", description: "Seimbang, jawaban lebih lengkap", modes: { fast: "fast", think: "deep" } },
@@ -29,8 +36,22 @@ export const MODELS = [
 // login → tanpa status (menu tetap berfungsi seperti biasa).
 // data = { byModel: Map(model → status), order: [id mode sesuai urutan Ragas] }
 const STATUS_TTL_MS = 15_000;
+// Cache di level modul (dibagi semua ModeToggle di halaman):
+// at = kapan terakhir diambil, data = hasilnya, pending = Promise yang sedang berjalan (agar tidak dobel request)
 let statusCache = { at: 0, data: null, pending: null };
 
+/**
+ * fetchModelStatus — mengambil status ketersediaan semua model AI dari server (dengan cache 15 detik).
+ * Dipakai oleh: ModeToggle (useEffect pengambil status, file ini).
+ * Request: GET /api/usage (cache: "no-store" agar browser tidak memakai salinan lama).
+ * Balasan server yang dipakai: { availability: [{ model, status, cooldownReason, cooldownUntil, daily }], fallbackOrder: [...] }.
+ * Alur:
+ *  1. Jika tidak dipaksa (force) dan cache masih segar (< 15 detik), kembalikan data cache.
+ *  2. Jika belum ada request yang berjalan, kirim request baru dan simpan Promise-nya di pending.
+ *  3. Ubah balasan menjadi { byModel: Map(id model → status), order: urutan id mode cadangan }.
+ *  4. Gagal / belum login → null (menu tetap jalan tanpa tanda status).
+ *  5. Kembalikan Promise pending (pemanggil kedua ikut menunggu request yang sama).
+ */
 function fetchModelStatus({ force = false } = {}) {
   if (!force && statusCache.data && Date.now() - statusCache.at < STATUS_TTL_MS) return Promise.resolve(statusCache.data);
   if (!statusCache.pending) {
@@ -51,6 +72,7 @@ function fetchModelStatus({ force = false } = {}) {
   return statusCache.pending;
 }
 
+// Terjemahan kode alasan (cooldownReason dari server) → teks yang dibaca pengguna di menu
 const LIMIT_TEXT = {
   limit_daily: "Kuota harian habis",
   limit: "Kena limit",
@@ -63,6 +85,15 @@ const LIMIT_TEXT = {
 const SWITCH_REASON = { limit_daily: "kena limit harian", limit: "kena limit", not_configured: "tidak aktif di server" };
 
 // → { tone: "limited" | "near", text } atau null
+/**
+ * modelStatusInfo — mengubah status mentah satu model menjadi label peringatan untuk ditampilkan.
+ * Dipakai oleh: ModeToggle (tanda titik di tombol & keterangan di tiap baris model).
+ * Alur:
+ *  1. Tidak ada status → null (tidak ada peringatan).
+ *  2. status "dibatasi" → tone "limited" (merah) + alasan + kapan tersedia lagi.
+ *  3. Kuota harian hampir habis (daily.warning) → tone "near" (kuning) + persen terpakai.
+ *  4. Selain itu → null.
+ */
 function modelStatusInfo(st) {
   if (!st) return null;
   if (st.status === "dibatasi") {
@@ -75,15 +106,26 @@ function modelStatusInfo(st) {
   return null;
 }
 
+// Dua jenis mode jawaban. key "fast"/"think" dipakai untuk memilih id di MODELS[...].modes
 export const MODES = [
   { key: "fast", label: "Kilat", description: "Langsung menjawab", icon: BOLT },
   { key: "think", label: "Berpikir", description: "Berpikir dulu, prosesnya bisa dilihat", icon: BRAIN },
 ];
 
 export const DEFAULT_MODE = "lite"; // Gemini 3.5 Flash-Lite · Kilat
+// Semua id mode yang sah (gabungan modes.fast & modes.think dari setiap model); dipakai ChatArea untuk validasi
 export const MODE_IDS = MODELS.flatMap((m) => Object.values(m.modes));
 
 // id mode → { model, mode } (mis. "deep" → Gemini 2.5 Flash · Berpikir)
+/**
+ * describeMode — mencari model & jenis mode yang sesuai dengan sebuah id mode.
+ * Dipakai oleh: ModeToggle, modeLabel, isThinkingMode (file ini) dan ProcessPanel.jsx.
+ * Alur:
+ *  1. Cek setiap kombinasi model × mode; jika model.modes[mode.key] sama dengan id → kembalikan { model, mode }.
+ *  2. Tidak ketemu → null.
+ * Catatan: contoh di komentar atas ("Gemini 2.5 Flash") sudah lama; menurut MODELS sekarang
+ *  "deep" = Gemini 3.6 Flash · Berpikir.
+ */
 export function describeMode(id) {
   for (const model of MODELS) {
     for (const mode of MODES) {
@@ -92,54 +134,102 @@ export function describeMode(id) {
   }
   return null;
 }
+/**
+ * modeLabel — membuat label lengkap dari id mode, mis. "Gemini 3.6 Flash · Berpikir" (id tak dikenal → id itu sendiri).
+ * Dipakai oleh: ModeToggle (teks pemberitahuan pindah model otomatis).
+ */
 export const modeLabel = (id) => {
   const d = describeMode(id);
   return d ? `${d.model.label} · ${d.mode.label}` : id;
 };
+/**
+ * isThinkingMode — true bila id mode termasuk jenis "Berpikir".
+ * Dipakai oleh: ProcessPanel.jsx (keterangan "dengan/tanpa proses berpikir").
+ */
 export const isThinkingMode = (id) => describeMode(id)?.mode.key === "think";
 
+/**
+ * Icon — komponen React kecil: pembungkus <svg> standar; isi gambarnya dikirim lewat children.
+ * Dipakai oleh: ModeToggle dan Check (file ini).
+ * Props: children = bentuk SVG (path/polyline), className = ukuran & warna.
+ */
 const Icon = ({ children, className = "w-4 h-4" }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {children}
   </svg>
 );
 
+/** Check — ikon centang biru untuk model yang sedang dipilih. Dipakai oleh: ModeToggle. */
 const Check = () => (
   <Icon className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400">
     <polyline points="20 6 9 17 4 12" />
   </Icon>
 );
 
+// Lebar menu pop-up dalam piksel
 const MENU_WIDTH = 288;
 
 // refreshKey: naik setiap kali ada model yang baru gagal/berganti → status diambil ulang tanpa cache.
 // onAutoSwitch({ from, to, reason }): dipanggil saat pilihan dipindah otomatis karena modelnya habis.
+/**
+ * ModeToggle — komponen React: tombol + menu pop-up untuk memilih model AI dan mode jawaban.
+ * Dipakai oleh: components/features/chat/ChatArea.jsx (di dalam kotak chat, layar awal & bawah percakapan)
+ * Props:
+ *  - mode: id mode yang sedang dipilih (mis. "lite").
+ *  - onChange: dipanggil dengan id mode baru saat pengguna (atau sistem) mengganti pilihan.
+ *  - disabled: tombol tidak bisa diklik (mis. AI sedang menjawab).
+ *  - openUpward: lebih suka membuka menu ke atas (dipakai saat kotak chat di bawah layar).
+ *  - refreshKey: angka yang naik bila ada model gagal → status diambil ulang tanpa cache.
+ *  - onAutoSwitch: (opsional) dipanggil { from, to, reason } saat pilihan dipindah otomatis.
+ * State:
+ *  - open: menu pop-up sedang terbuka?
+ *  - pos: posisi menu di layar { left, top/bottom, maxHeight }; null = belum dihitung.
+ *  - status: data status model dari fetchModelStatus ({ byModel, order }) atau null.
+ *  - buttonRef / menuRef (useRef): pegangan ke elemen tombol & menu untuk mengukur posisi dan deteksi klik di luar.
+ * Alur:
+ *  1. Ambil status model saat tampil, saat menu dibuka, dan saat refreshKey berubah.
+ *  2. Jika model terpilih ternyata "dibatasi", pindah otomatis ke model cadangan yang masih tersedia.
+ *  3. Klik tombol → buka menu; posisi menu dihitung dari letak tombol.
+ *  4. Klik model → pickModel; klik mode → pickMode (lalu menu ditutup).
+ *  5. Klik di luar menu atau tekan Escape → menu ditutup.
+ */
 export default function ModeToggle({ mode, onChange, disabled = false, openUpward = false, refreshKey = 0, onAutoSwitch }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
+  // current = { model, mode } untuk pilihan sekarang; bila id tidak dikenal, pakai DEFAULT_MODE
   const current = describeMode(mode) || describeMode(DEFAULT_MODE);
   const [status, setStatus] = useState(null);
 
   // Status diambil saat halaman dibuka (untuk tanda di tombol), setiap kali menu dibuka, dan
   // setelah ada fallback (refreshKey)
+  // lastRefreshKey mengingat refreshKey sebelumnya, untuk tahu apakah refreshKey baru saja berubah
   const lastRefreshKey = useRef(refreshKey);
+  // Jalan saat pertama tampil, setiap open berubah, dan setiap refreshKey berubah
   useEffect(() => {
+    // alive = penanda komponen masih aktif; mencegah setStatus setelah effect dibersihkan
     let alive = true;
+    // force = true hanya bila refreshKey berubah → abaikan cache
     const force = lastRefreshKey.current !== refreshKey;
     lastRefreshKey.current = refreshKey;
     fetchModelStatus({ force }).then((s) => alive && s && setStatus(s));
     return () => { alive = false; };
   }, [open, refreshKey]);
+  /** statusOf — ambil status mentah satu model dari data status (undefined bila belum ada). Dipakai di file ini. */
   const statusOf = (model) => status?.byModel.get(model.model);
+  /** isLimited — true bila model sedang "dibatasi" (habis/gangguan) sehingga tidak boleh dipilih. Dipakai di file ini. */
   const isLimited = (model) => statusOf(model)?.status === "dibatasi";
+  // Info peringatan untuk model yang sedang dipilih (untuk titik merah/kuning di tombol)
   const currentInfo = modelStatusInfo(statusOf(current.model));
 
   // Model terpilih sedang habis → pindah ke model terbaik yang masih tersedia (urutan Ragas,
   // jenis mode Kilat/Berpikir sama). Bila semua habis, pilihan dibiarkan (server memberi pesan kuota).
+  // Jalan saat status atau mode berubah
   useEffect(() => {
+    // Model terpilih masih aman (atau status belum ada) → tidak perlu pindah
     if (!status || !isLimited(current.model)) return;
+    // Cari id mode pertama di urutan cadangan yang jenis modenya sama dan modelnya tidak dibatasi
     const candidate = status.order
       .map((id) => describeMode(id))
       .find((d) => d && d.mode.key === current.mode.key && !isLimited(d.model));
@@ -150,18 +240,43 @@ export default function ModeToggle({ mode, onChange, disabled = false, openUpwar
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, mode]);
 
+  /**
+   * pickModel — handler klik salah satu model di menu.
+   * Dipakai oleh: tombol-tombol model di menu (onClick).
+   * Alur:
+   *  1. Model sedang dibatasi → abaikan.
+   *  2. Panggil onChange dengan id mode model itu, dengan jenis mode (Kilat/Berpikir) yang sama seperti sekarang.
+   *  Menu tetap terbuka (agar pengguna bisa sekalian memilih mode).
+   */
   const pickModel = (model) => {
     if (isLimited(model)) return; // model yang habis tidak bisa dipilih
     onChange(model.modes[current.mode.key]);
   };
+  /**
+   * pickMode — handler klik mode Kilat/Berpikir di menu.
+   * Dipakai oleh: tombol-tombol mode di menu (onClick).
+   * Alur:
+   *  1. Panggil onChange dengan id mode dari model yang sedang dipilih untuk jenis mode m.
+   *  2. Tutup menu.
+   */
   const pickMode = (m) => {
     onChange(current.model.modes[m.key]);
     setOpen(false);
   };
 
   // Hitung posisi menu dari tombol (menu di-render lewat portal agar tidak terpotong)
+  // Jalan saat menu dibuka/ditutup atau openUpward berubah
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
+    /**
+     * place — menghitung posisi menu (kiri/atas/bawah dan tinggi maksimum) berdasarkan letak tombol.
+     * Dipakai oleh: effect ini — dipanggil sekali, lalu setiap layar di-resize atau di-scroll.
+     * Alur:
+     *  1. Ambil kotak posisi tombol (getBoundingClientRect).
+     *  2. Hitung left agar menu tidak keluar sisi kiri/kanan layar (jarak 8px).
+     *  3. Bandingkan ruang di atas & bawah tombol → putuskan menu membuka ke atas (up) atau ke bawah.
+     *  4. Simpan posisi ke state pos.
+     */
     const place = () => {
       const r = buttonRef.current.getBoundingClientRect();
       const left = Math.min(Math.max(8, r.right - MENU_WIDTH), window.innerWidth - MENU_WIDTH - 8);
@@ -174,8 +289,10 @@ export default function ModeToggle({ mode, onChange, disabled = false, openUpwar
       setPos(up ? { left, bottom: window.innerHeight - r.top + 8, maxHeight } : { left, top: r.bottom + 8, maxHeight });
     };
     place();
+    // Hitung ulang saat ukuran jendela berubah atau ada elemen yang di-scroll (true = tangkap scroll di elemen mana pun)
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    // Cleanup: lepas pendengar saat menu ditutup
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
@@ -185,6 +302,7 @@ export default function ModeToggle({ mode, onChange, disabled = false, openUpwar
   // Tutup saat klik di luar atau tekan Escape
   useEffect(() => {
     if (!open) return;
+    // Klik (mousedown) di luar menu DAN di luar tombol → tutup menu
     const onDown = (e) => {
       if (!menuRef.current?.contains(e.target) && !buttonRef.current?.contains(e.target)) setOpen(false);
     };
@@ -223,6 +341,8 @@ export default function ModeToggle({ mode, onChange, disabled = false, openUpwar
         </Icon>
       </button>
 
+      {/* Menu pop-up: hanya tampil bila terbuka & posisinya sudah dihitung; dirender lewat
+          createPortal langsung ke <body> agar tidak terpotong oleh kotak chat */}
       {open && pos && createPortal(
         <div
           ref={menuRef}

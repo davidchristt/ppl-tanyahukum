@@ -1,3 +1,8 @@
+// =====================================================================
+// Endpoint: /api/logout
+// Method  : POST (keluar dari akun)
+// Ringkasan: menghapus cookie login "token" (JWT) dan, bila ada, sesi Supabase.
+// =====================================================================
 import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 
@@ -12,6 +17,18 @@ const CLEAR_TOKEN_COOKIE = {
 
 /**
  * POST: Menghapus sesi pengguna (Logout)
+ */
+/**
+ * [POST /api/logout] — mengeluarkan user dari aplikasi dengan menghapus cookie login.
+ * Dipanggil oleh: lib/client/profile.js → logout() (dipakai
+ *   components/features/profile/ProfileModal.jsx).
+ * Input: tidak ada body; cukup cookie yang terbawa otomatis oleh browser.
+ * Alur:
+ *  1. Coba logout dari Supabase (bila user punya sesi Supabase). Kalau gagal, hanya dicatat di log.
+ *  2. Timpa cookie "token" dengan nilai kosong & tanggal kedaluwarsa 1970 (expires: new Date(0))
+ *     → browser otomatis membuang cookie tersebut.
+ * Balasan: 303 redirect ke /login (beserta header penghapus cookie). Endpoint ini tidak
+ *   mengembalikan error; client (logout()) sendiri lalu mengarahkan ke /chatbot.
  */
 export async function POST(request) {
   // 1. Sign out Supabase (opsional). Kegagalan di sini TIDAK boleh

@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/usage
+// Method  : GET (data pemakaian kuota & status model AI milik user yang login)
+// Ringkasan: dipakai halaman Profil › Penggunaan dan tombol pilihan mode chat
+//            untuk menampilkan paket, sisa kuota harian, dan model AI yang tersedia.
+// =====================================================================
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
@@ -15,11 +21,23 @@ import {
 //               berlaku untuk seluruh aplikasi dan hanya dari instance server yang menjawab.
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Daftar model AI unik ({ model, provider }) yang diambil dari konfigurasi mode chat.
+// new Map(...) dipakai untuk membuang model yang tercantum dua kali.
 const MODELS = [...new Map(Object.values(MODE_CONFIG).map((c) => [c.model, c.provider])).entries()]
   .map(([model, provider]) => ({ model, provider }));
 
 // Tabel ModelStatus (dibagi antar instance) diutamakan; memori instance ini sebagai cadangan.
 // Cooldown yang berakhir paling akhir dipakai, beserta alasannya.
+/**
+ * [helper] cooldownState — mencari tahu apakah sebuah model AI sedang "istirahat" (cooldown)
+ *   karena terkena batas pemakaian dari penyedianya.
+ * Dipanggil oleh: availabilityOf() di file ini.
+ * Input: model (nama model), row (baris tabel ModelStatus untuk model itu), now (waktu sekarang).
+ * Alur:
+ *  1. Ambil cooldown dari memori server ini (cooldownOf) dan dari database (row.cooldownUntil).
+ *  2. Pilih waktu berakhir yang paling lama di antara keduanya.
+ * Balasan: { until: Date|null, reason: string|null }.
+ */
 function cooldownState(model, row, now) {
   const memCooldown = cooldownOf(model, now.getTime());
   const dbCooldownUntil = row?.cooldownUntil && new Date(row.cooldownUntil) > now ? new Date(row.cooldownUntil) : null;
@@ -30,6 +48,16 @@ function cooldownState(model, row, now) {
 }
 
 // Sisa batas Groq terbaru: memori instance ini bila lebih baru dari tabel ModelStatus
+/**
+ * [helper] rateLimitState — mengambil info sisa batas request/token terbaru untuk model.
+ * Dipanggil oleh: availabilityOf() di file ini.
+ * Input: model, row (baris tabel ModelStatus).
+ * Alur:
+ *  1. Bandingkan data di memori server (rateLimitSnapshot) dengan data di database.
+ *  2. Pakai yang paling baru (berdasarkan observedAt).
+ * Balasan: objek { limitRequests, remainingRequests, limitTokens, remainingTokens,
+ *   resetTokens, observedAt } atau null bila belum pernah tercatat.
+ */
 function rateLimitState(model, row) {
   const mem = rateLimitSnapshot(model);
   const rowObserved = row?.observedAt ? new Date(row.observedAt).getTime() : 0;
@@ -42,6 +70,16 @@ function rateLimitState(model, row) {
   };
 }
 
+/**
+ * [helper] availabilityOf — menyusun status ketersediaan satu model AI ("tersedia" / "dibatasi").
+ * Dipanggil oleh: GET di file ini (untuk setiap model di MODELS).
+ * Input: { model, provider } dan { row, now, geminiToday, geminiLimits }.
+ * Alur:
+ *  1. Model Groq tanpa GROQ_API_KEY di server → langsung "dibatasi" (not_configured).
+ *  2. Hitung cooldown (cooldownState) dan sisa batas (rateLimitState).
+ *  3. Hitung level pemakaian harian (dailyUsageLevel).
+ * Balasan: objek { model, name, provider, status, cooldownUntil, cooldownReason, rateLimit, daily }.
+ */
 function availabilityOf({ model, provider }, { row, now, geminiToday, geminiLimits }) {
   const name = modelName(model);
   // Model Groq tanpa GROQ_API_KEY di server ini tidak pernah dipanggil → dikunci di menu
@@ -64,6 +102,12 @@ function availabilityOf({ model, provider }, { row, now, geminiToday, geminiLimi
 }
 
 // Model dengan pemakaian hari ini & 30 hari terakhir (token dari laporan penyedia)
+/**
+ * [helper] modelUsage — merangkum pemakaian satu model oleh user (hari ini & 30 hari).
+ * Dipanggil oleh: GET di file ini.
+ * Input: { model, provider }, today (Map model → jumlah hari ini), month (Map model → hasil groupBy 30 hari).
+ * Balasan: { model, name, provider, today, last30Days, inputTokens, outputTokens }.
+ */
 function modelUsage({ model, provider }, today, month) {
   const m = month.get(model);
   return {
@@ -77,6 +121,24 @@ function modelUsage({ model, provider }, today, month) {
   };
 }
 
+/**
+ * [GET /api/usage] — mengirim ringkasan paket, kuota harian, pemakaian per model, dan
+ *   ketersediaan model AI untuk user yang sedang login.
+ * Dipanggil oleh: components/features/profile/UsagePanel.jsx dan
+ *   components/features/chat/ModeToggle.jsx (keduanya fetch("/api/usage")).
+ * Input: tidak ada (identitas user diambil dari cookie login).
+ * Alur:
+ *  1. Cek sesi login → 401.
+ *  2. Rate limit: maks. 30 request per menit per user → 429.
+ *  3. Jalankan beberapa query sekaligus (Promise.all): data User, jumlah PromptUsage hari ini
+ *     per model (groupBy), jumlah & token 30 hari terakhir per model, transaksi sukses terakhir,
+ *     status model (ModelStatus), dan jumlah jawaban Gemini hari ini.
+ *  4. User tidak ada → 404. Bila PRO sudah habis masa berlakunya → diturunkan ke FREE.
+ *  5. Hitung kuota terpakai/sisa dan susun data per model.
+ * Balasan: 200 { generatedAt, plan, quota, models, untracked, availability, fallbackOrder };
+ *   401 / 404 / 429 / 500 { error }.
+ * Keamanan: hanya data milik user di token yang dibaca.
+ */
 export async function GET() {
   try {
     const session = await getSession();
@@ -96,6 +158,7 @@ export async function GET() {
         where: { id: userId },
         select: { id: true, tier: true, promptLimit: true, proExpiresAt: true },
       }),
+      // groupBy: hitung jumlah pertanyaan hari ini, dikelompokkan per model AI
       prisma.promptUsage.groupBy({
         by: ["model"],
         where: { userId, createdAt: { gte: dayStart } },
@@ -107,6 +170,7 @@ export async function GET() {
         _count: { _all: true },
         _sum: { inputTokens: true, outputTokens: true },
       }),
+      // Pembayaran sukses paling baru (untuk menampilkan "terakhir bayar")
       prisma.transaction.findFirst({
         where: { userId, status: "SUCCESS" },
         orderBy: { updatedAt: "desc" },

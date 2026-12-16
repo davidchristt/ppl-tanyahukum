@@ -1,7 +1,11 @@
+// File ini berisi AdminSidebar: menu samping untuk panel admin (Dashboard, Pusat Data, Manage User)
+// beserta kartu profil admin di bagian bawah. Ada juga komponen kecil AdminMenuItem (satu tombol menu).
+// Props isOpen, setIsOpen, onOpenProfile diberikan otomatis oleh AppShell lewat React.cloneElement.
 import { useRouter, usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
 
 /* ===== MENU CONFIG ===== */
+// Daftar menu admin: label (teks), icon (gambar di folder public/icons), path (alamat halaman).
 const MENU_ADMIN = [
   {
     label: "Dashboard Statistik",
@@ -20,14 +24,39 @@ const MENU_ADMIN = [
   },
 ];
 
+/**
+ * AdminSidebar — menu samping panel admin yang bisa dilebarkan/diciutkan.
+ * Dipakai oleh: app/admin/(dashboardAdmin)/page.js, app/admin/data/page.js,
+ *   app/admin/manage-user/page.js (sebagai prop sidebar di AppShell).
+ * Props (disuntikkan AppShell lewat React.cloneElement):
+ *  - isOpen: true = sidebar lebar (ada teks), false = ciut (hanya ikon).
+ *  - setIsOpen: fungsi untuk melebarkan/menciutkan sidebar.
+ *  - onOpenProfile: fungsi untuk membuka modal profil admin (AdminProfileModal di AppShell).
+ *  (AppShell juga mengirim prop "user", tetapi komponen ini membaca user sendiri dari localStorage.)
+ * State:
+ *  - user: data admin dari localStorage (untuk nama & foto di bagian bawah).
+ * Alur:
+ *  1. Baca user dari localStorage; baca ulang saat event "storage" atau "auth-change".
+ *  2. Tampilkan logo + tombol buka/tutup, daftar menu (MENU_ADMIN), dan kartu profil.
+ *  3. Menu yang path-nya sama dengan pathname ditandai aktif.
+ */
 export default function AdminSidebar({ isOpen, setIsOpen, onOpenProfile }) {
   const router = useRouter();
   const pathname = usePathname();
-  
+
   // <-- STATE UNTUK MENYIMPAN USER -->
   const [user, setUser] = useState(null);
 
+  // Jalan sekali saat tampil. Event "storage" = bawaan browser, terpicu saat localStorage diubah
+  // dari TAB LAIN; "auth-change" = event buatan aplikasi ini (dari tab yang sama).
   useEffect(() => {
+    /**
+     * loadUser — membaca data user dari localStorage ke state.
+     * Dipakai oleh: efek ini dan pendengar event "storage"/"auth-change".
+     * Alur:
+     *  1. Ambil "user" dari localStorage; jika ada, ubah JSON → objek dan simpan ke state.
+     * Catatan: jika localStorage kosong, state TIDAK dikosongkan (user lama tetap tampil).
+     */
     const loadUser = () => {
       const stored = localStorage.getItem("user");
       if (stored) setUser(JSON.parse(stored));
@@ -36,7 +65,8 @@ export default function AdminSidebar({ isOpen, setIsOpen, onOpenProfile }) {
     loadUser();
     window.addEventListener("storage", loadUser);
     window.addEventListener("auth-change", loadUser);
-    
+
+    // Cleanup: lepas kedua pendengar saat komponen hilang dari layar.
     return () => {
       window.removeEventListener("storage", loadUser);
       window.removeEventListener("auth-change", loadUser);
@@ -53,6 +83,7 @@ export default function AdminSidebar({ isOpen, setIsOpen, onOpenProfile }) {
       <div className="w-full">
         
         {/* ===== HEADER ===== */}
+        {/* Saat lebar: logo + tombol ciutkan. Saat ciut: tombol lebarkan muncul ketika kursor di atas logo. */}
         {isOpen ? (
           <div className="flex items-center justify-between mb-6">
             <img src="/icons/logo.svg" className="w-14 h-14" alt="logo" />
@@ -121,6 +152,20 @@ export default function AdminSidebar({ isOpen, setIsOpen, onOpenProfile }) {
   );
 }
 
+/**
+ * AdminMenuItem — satu tombol menu di AdminSidebar (ikon + label, atau ikon + tooltip saat ciut).
+ * Dipakai oleh: AdminSidebar (file ini), satu kali untuk setiap item MENU_ADMIN.
+ * Props:
+ *  - icon: alamat gambar ikon.
+ *  - label: teks menu.
+ *  - isOpen: sidebar sedang lebar? Jika tidak, label ditampilkan sebagai tooltip saat hover.
+ *  - isActive: true jika ini halaman yang sedang dibuka (diberi warna biru).
+ *  - onClick: fungsi saat tombol diklik (pindah halaman).
+ * State: tidak ada.
+ * Alur:
+ *  1. Render tombol dengan gaya aktif/tidak aktif.
+ *  2. Jika sidebar ciut, tampilkan tooltip label di sebelah kanan saat kursor di atasnya.
+ */
 function AdminMenuItem({ icon, label, isOpen, isActive, onClick }) {
   return (
     <div className="relative group/item">

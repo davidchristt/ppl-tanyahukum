@@ -1,8 +1,31 @@
 "use client";
+// AdminUserModal.jsx — popup form TAMBAH user baru atau EDIT user (role, tier, limit harian).
+// Alurnya dua tahap: (1) isi form → (2) layar konfirmasi ringkasan → simpan.
 
 import { useState, useEffect } from "react";
 
+/**
+ * [AdminUserModal] — Form pengaturan akun user di panel admin.
+ * Dipakai oleh: AdminUserList.jsx (dirender ke <body> lewat createPortal).
+ * Props:
+ *  - onClose: fungsi menutup popup.
+ *  - onSave: fungsi async dari AdminUserList (handleSave) yang mengirim data ke API;
+ *    melempar Error bila gagal.
+ *  - initialData: data user untuk mode edit; null/undefined = mode tambah.
+ * State:
+ *  - formData: isi form { name, email, password, role, tier, promptLimit }.
+ *  - errors: pesan error validasi per field.
+ *  - isConfirming: false = tampil form, true = tampil layar konfirmasi.
+ *  - isLoading: true selama onSave berjalan (spinner di tombol simpan).
+ *  - feedback: hasil simpan { type: 'success'|'error', message } atau null.
+ * Alur:
+ *  1. Mode edit → isi form dari initialData. (Nama, email, password disembunyikan di mode edit.)
+ *  2. Aturan otomatis: role ADMIN → tier PRO + limit 0; tier PRO → limit 0 (0 = tanpa batas).
+ *  3. Submit form → handlePreSubmit (validasi) → layar konfirmasi.
+ *  4. "Simpan Perubahan" → handleFinalSave → onSave → tampilkan feedback.
+ */
 export default function AdminUserModal({ onClose, onSave, initialData }) {
+  // "!!" mengubah nilai menjadi true/false: ada initialData → mode edit.
   const isEdit = !!initialData;
 
   const [formData, setFormData] = useState({
@@ -19,6 +42,9 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Mode edit: isi form dengan data user lama setiap initialData berubah.
+  // Catatan: "promptLimit || 50" mengubah 0 menjadi 50, tetapi bila tier PRO, effect di bawah
+  // akan mengembalikannya ke 0 lagi.
   useEffect(() => {
     if (initialData) {
       setFormData({
@@ -33,9 +59,11 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
   }, [initialData]);
 
   // Logic: ADMIN must be PRO and UNLIMITED
+  // (Effect ini jalan setiap formData.role berubah. "prev =>" memakai isi form terbaru,
+  //  lalu "...prev" menyalin semua field dan hanya mengganti tier & promptLimit.)
   useEffect(() => {
     if (formData.role === "ADMIN") {
-      setFormData(prev => ({ 
+      setFormData(prev => ({
         ...prev, 
         tier: "PRO", 
         promptLimit: 0 
@@ -44,12 +72,22 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
   }, [formData.role]);
 
   // Logic: PRO must be UNLIMITED
+  // (Jalan setiap formData.tier berubah: tier PRO → promptLimit dipaksa 0 = tanpa batas.)
   useEffect(() => {
     if (formData.tier === "PRO" && formData.promptLimit !== 0) {
       setFormData(prev => ({ ...prev, promptLimit: 0 }));
     }
   }, [formData.tier]);
 
+  /**
+   * [validate] — Memeriksa isian form dan mengembalikan objek error (kosong = valid).
+   * Dipakai oleh: handlePreSubmit (file ini).
+   * Alur:
+   *  1. Mode edit → tidak ada yang dicek (nama/email/password memang tidak ditampilkan).
+   *  2. Mode tambah → nama wajib, email wajib & berformat x@y.z, password wajib minimal 6 karakter.
+   * Catatan: server (POST /api/admin/users) mewajibkan password minimal 8 karakter, jadi
+   *  password 6–7 karakter lolos di sini tetapi akan ditolak server.
+   */
   const validate = () => {
     const newErrors = {};
     if (!isEdit) {
@@ -62,6 +100,13 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
     return newErrors;
   };
 
+  /**
+   * [handlePreSubmit] — Tahap 1: validasi form lalu pindah ke layar konfirmasi.
+   * Dipakai oleh: <form onSubmit> (tombol "Daftarkan User" / "Update Parameter").
+   * Alur:
+   *  1. e.preventDefault() mencegah halaman reload.
+   *  2. Jika ada error → tampilkan; jika tidak → isConfirming = true.
+   */
   const handlePreSubmit = (e) => {
     e.preventDefault();
     const valErrors = validate();
@@ -72,6 +117,17 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
     setIsConfirming(true);
   };
 
+  /**
+   * [handleFinalSave] — Tahap 2: kirim data ke onSave (AdminUserList.handleSave) dan tampilkan hasil.
+   * Dipakai oleh: tombol "Simpan Perubahan" di layar konfirmasi.
+   * Alur:
+   *  1. Nyalakan isLoading, hapus feedback lama.
+   *  2. await onSave({...formData, promptLimit sebagai angka}).
+   *  3. Berhasil → feedback sukses, lalu onClose() setelah 1,2 detik.
+   *  4. Gagal (onSave melempar Error) → feedback error berisi pesan dari server.
+   * Catatan: saat berhasil, handleSave di AdminUserList sudah langsung menutup popup, sehingga
+   *  pesan "Berhasil!" kemungkinan tidak sempat terlihat.
+   */
   const handleFinalSave = async () => {
     setIsLoading(true);
     setFeedback(null);
@@ -94,6 +150,7 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/20 backdrop-blur-md animate-fadeIn p-4 overflow-y-auto custom-scrollbar">
       
       {/* MAIN FORM MODAL */}
+      {/* isConfirming false → tampilkan form; true → tampilkan layar konfirmasi / hasil (feedback). */}
       {!isConfirming ? (
         <div className="bg-white dark:bg-slate-900 p-8 rounded-[2.5rem] shadow-[0_32px_64px_-12px_rgba(0,0,0,0.3)] w-full max-w-[640px] transform transition-all animate-slideUp border border-gray-100 dark:border-slate-800 transition-colors">
           
@@ -200,6 +257,7 @@ export default function AdminUserModal({ onClose, onSave, initialData }) {
             </div>
 
             {/* ROW 4: PROMPT LIMIT */}
+            {/* Tier PRO → input dikunci dan menampilkan teks "UNLIMITED ACCESS"; tier FREE → input angka biasa. */}
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between px-1">
                 <label className="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest transition-colors">Limitasi Harian</label>

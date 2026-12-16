@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/auth/login
+// Method  : POST (login dengan email & password)
+// Ringkasan: mencocokkan password dengan hash di database (bcrypt), lalu membuat token
+//            JWT dan menyimpannya di cookie "token" agar user tetap login selama 7 hari.
+// =====================================================================
 // Logika login akun
 
 // app/api/auth/login/route.js
@@ -8,6 +14,13 @@ import prisma from '@/lib/prisma';
 import { rateLimit } from '@/lib/rateLimit';
 
 // ─── Helper: validasi input ──────────────────────────────────────────────────
+/**
+ * [helper] validateInput — memeriksa format email & password sebelum menyentuh database.
+ * Dipanggil oleh: POST di file ini.
+ * Input: email, password (dari body).
+ * Alur: keduanya harus teks; email harus berformat nama@domain.xxx; password minimal 8 karakter.
+ * Balasan: teks pesan error bila tidak valid, atau null bila valid.
+ */
 function validateInput(email, password) {
   if (typeof email !== 'string' || typeof password !== 'string') {
     return 'Input tidak valid';
@@ -28,6 +41,24 @@ function validateInput(email, password) {
 }
 
 // ─── POST /api/auth/login ────────────────────────────────────────────────────
+/**
+ * [POST /api/auth/login] — login dengan email & password.
+ * Dipanggil oleh: lib/client/auth.js → loginUser() (dipakai components/features/auth/LoginForm.jsx).
+ * Input (body JSON): { email, password }
+ * Alur:
+ *  1. Rate limit per IP: maks. 5 percobaan per menit → 429.
+ *  2. Baca body JSON → 400 bila rusak; validasi format (validateInput) → 400.
+ *  3. Rate limit per email: maks. 10 percobaan per menit (lawan brute-force dari banyak IP) → 429.
+ *  4. Cari User berdasarkan email.
+ *  5. bcrypt.compare mencocokkan password yang diketik dengan passwordHash di database.
+ *     Bila user tidak ada, tetap dibandingkan dengan hash palsu agar waktu responsnya sama.
+ *  6. User tidak ada atau password salah → 401 (pesan sama, tidak membocorkan mana yang salah).
+ *  7. Buat JWT berisi { userId, email, tier, role } lalu pasang cookie httpOnly "token" (7 hari).
+ * Balasan: 200 { message: "Login berhasil", user: { id, email, tier, promptLimit, role, name, avatarUrl } }
+ *   + cookie; 400 / 401 / 429 / 500 { error }.
+ * Keamanan: rate limit ganda (IP & email), anti timing attack, cookie httpOnly + sameSite.
+ *   Akun Google (tanpa passwordHash) otomatis gagal di sini karena dibandingkan dengan hash palsu.
+ */
 export async function POST(request) {
   try {
     // 1. Rate limiting berdasarkan IP
@@ -108,6 +139,7 @@ export async function POST(request) {
       userId: user.id,
       email: user.email,
       tier: user.tier,
+      // Catatan: nilai role dari enum Prisma berupa 'USER' / 'ADMIN' (huruf besar); middleware.js mengecek 'ADMIN'
       role: user.role, // Pastikan ini 'admin' atau 'user'
     });
 

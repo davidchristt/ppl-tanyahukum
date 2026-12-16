@@ -1,7 +1,26 @@
 "use client";
+// AdminUserItem.jsx — satu baris tabel (<tr>) di halaman "Kelola Pengguna" admin.
+// Bagian dari pola CRUD List/Item/Modal: AdminUserList (List) → AdminUserItem (Item)
+// → AdminUserModal (form tambah/edit).
 
+/**
+ * [AdminUserItem] — Menampilkan identitas, role/tier, sisa kuota, tanggal daftar, aktivitas terakhir,
+ *  dan tombol Edit/Hapus untuk satu pengguna.
+ * Dipakai oleh: AdminUserList.jsx (satu baris per user di halaman yang sedang tampil).
+ * Props:
+ *  - index: nomor urut user di seluruh daftar (dikirim, tetapi saat ini tidak ditampilkan).
+ *  - item: data user dari GET /api/admin/users { id, name, email, role, tier, promptLimit,
+ *    remainingQuota, createdAt, lastActive }.
+ *  - onDelete: dipanggil saat tombol hapus diklik (membuka konfirmasi di AdminUserList).
+ *  - onEdit: dipanggil saat tombol edit diklik (membuka AdminUserModal mode edit).
+ * Catatan: promptLimit 0 berarti "UNLIMITED" (tanpa batas), bukan nol kuota.
+ */
 export default function AdminUserItem({ index, item, onDelete, onEdit }) {
-  
+
+  /**
+   * [formatDate] — Mengubah tanggal menjadi teks pendek Indonesia, misal "15 Des 2026"; kosong → "-".
+   * Dipakai oleh: kolom "Waktu Bergabung" dan getRelativeTime (file ini).
+   */
   const formatDate = (dateString) => {
     if (!dateString) return "-";
     const date = new Date(dateString);
@@ -12,6 +31,14 @@ export default function AdminUserItem({ index, item, onDelete, onEdit }) {
     });
   };
 
+  /**
+   * [getRelativeTime] — Mengubah waktu aktivitas terakhir menjadi teks relatif.
+   * Dipakai oleh: kolom "Aktivitas Terakhir" (file ini).
+   * Alur:
+   *  1. Tidak ada tanggal → "Belum Aktif".
+   *  2. < 60 menit → "Xm lalu"; < 24 jam → "Xj lalu"; < 7 hari → "X hari lalu".
+   *  3. Lebih lama dari itu → tanggal lengkap (formatDate).
+   */
   const getRelativeTime = (dateString) => {
     if (!dateString) return "Belum Aktif";
     const now = new Date();
@@ -64,6 +91,7 @@ export default function AdminUserItem({ index, item, onDelete, onEdit }) {
       </td>
 
       {/* LIMIT & QUOTA */}
+      {/* Lebar bar = sisa kuota / limit x 100%. Merah bila sisa < 20%. promptLimit 0 = tanpa batas (bar hijau penuh). */}
       <td className="py-5 px-4">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">

@@ -1,9 +1,29 @@
 "use client";
+// AdminIssueModal.jsx — popup form untuk MENAMBAH atau MENGEDIT isu terkini (dashboard admin).
+// Satu komponen dipakai untuk dua mode: jika initialData diisi → mode edit, jika tidak → mode tambah.
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * [AdminIssueModal] — Form isu terkini (judul, deskripsi, lokasi, link sumber).
+ * Dipakai oleh: AdminActivityList.jsx (popup "Tambah" dan popup "Edit").
+ * Props:
+ *  - onClose: fungsi menutup popup.
+ *  - onSave: fungsi async yang menerima formData { title, desc, link, location } dan mengirimnya ke API
+ *    (handleAdd atau handleEdit di AdminActivityList).
+ *  - initialData: data isu lama untuk mode edit; null = mode tambah.
+ * State:
+ *  - formData: isi form yang sedang diketik.
+ *  - errors: pesan error validasi per field, misal { title: "Judul wajib diisi" }.
+ *  - isSubmitting: true selama onSave berjalan (tombol dinonaktifkan + spinner).
+ * Alur:
+ *  1. Mode edit → isi form dengan initialData.
+ *  2. Saat submit → validasi judul & deskripsi wajib diisi.
+ *  3. Jika valid → panggil onSave(formData); popup ditutup oleh induk bila berhasil.
+ */
 export default function AdminIssueModal({ onClose, onSave, initialData = null }) {
+  // "!!" mengubah nilai apa pun menjadi true/false: ada initialData → true (mode edit).
   const isEdit = !!initialData;
 
   const [formData, setFormData] = useState({
@@ -16,6 +36,7 @@ export default function AdminIssueModal({ onClose, onSave, initialData = null })
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Prefill when editing
+  // (Isi form dengan data lama; dijalankan ulang setiap initialData berubah.)
   useEffect(() => {
     if (initialData) {
       setFormData({
@@ -27,6 +48,15 @@ export default function AdminIssueModal({ onClose, onSave, initialData = null })
     }
   }, [initialData]);
 
+  /**
+   * [handleSubmit] — Memvalidasi form lalu menyerahkan datanya ke onSave.
+   * Dipakai oleh: <form onSubmit> (tombol "Publikasikan Isu" / "Simpan Perubahan").
+   * Alur:
+   *  1. e.preventDefault() mencegah browser me-reload halaman (perilaku bawaan form).
+   *  2. Cek judul & deskripsi tidak kosong (trim() membuang spasi di awal/akhir).
+   *  3. Jika ada error → simpan ke state errors dan berhenti.
+   *  4. Jika valid → isSubmitting = true, tunggu onSave selesai, lalu isSubmitting = false (finally).
+   */
   const handleSubmit = async (e) => {
     e.preventDefault();
     const newErrors = {};
@@ -66,6 +96,8 @@ export default function AdminIssueModal({ onClose, onSave, initialData = null })
         <form onSubmit={handleSubmit} className="p-8 space-y-5">
 
           {/* SECTION: Basic Info */}
+          {/* Pola input terkontrol: value diambil dari state, onChange menyalin formData lama ({...formData})
+              lalu mengganti satu field saja. */}
           <div className="space-y-1.5">
             <label className="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest ml-1 transition-colors">Judul Isu</label>
             <input
@@ -137,5 +169,6 @@ export default function AdminIssueModal({ onClose, onSave, initialData = null })
     </div>
   );
 
+  // Popup dirender langsung di <body> agar tampil di atas seluruh halaman.
   return createPortal(modalContent, document.body);
 }

@@ -12,13 +12,19 @@
 // NEXT_PUBLIC_LEGAL_CONTACT_EMAIL (mis. di Vercel) agar tidak perlu mengubah kode.
 export const CONTACT_EMAIL = process.env.NEXT_PUBLIC_LEGAL_CONTACT_EMAIL || "";
 
+// Teks kontak yang disisipkan ke dalam isi dokumen (versi id & en).
+// Jika CONTACT_EMAIL kosong, muncul teks "(belum diatur)" sebagai pengingat.
 const contact = {
   id: CONTACT_EMAIL ? `email **${CONTACT_EMAIL}**` : "email kontak resmi TanyaHukum (belum diatur)",
   en: CONTACT_EMAIL ? `email at **${CONTACT_EMAIL}**` : "TanyaHukum's official contact email (not yet configured)",
 };
 
+// Tanggal berlaku dokumen dalam dua bahasa. Jika diubah, perbarui juga TERMS_VERSION di
+// lib/client/termsConsent.js (versi dokumen yang disetujui pengguna).
 export const EFFECTIVE_DATE = { id: "27 Oktober 2026", en: "October 27, 2026" };
 
+// Teks tombol/label tampilan halaman dokumen (bukan isi dokumen), dalam dua bahasa.
+// Dipakai oleh: LegalDocument.jsx (dibaca sebagai UI[lang]).
 export const UI = {
   id: {
     lastUpdated: "Terakhir diperbarui",
@@ -51,6 +57,11 @@ export const UI = {
 // ─────────────────────────────────────────────────────────────────────────────
 // KEBIJAKAN PRIVASI / PRIVACY POLICY
 // ─────────────────────────────────────────────────────────────────────────────
+// Struktur tiap bahasa (id / en):
+//   title, subtitle  → judul & subjudul dokumen
+//   summary          → daftar poin ringkasan di bagian atas
+//   sections         → daftar bab: { id (untuk tautan #id), title, body: [blok isi, ...] }
+//   faq              → daftar tanya-jawab: { q: pertanyaan, a: jawaban }
 const privacy = {
   id: {
     title: "Kebijakan Privasi",
@@ -486,6 +497,7 @@ const privacy = {
 // ─────────────────────────────────────────────────────────────────────────────
 // SYARAT & KETENTUAN / TERMS OF SERVICE
 // ─────────────────────────────────────────────────────────────────────────────
+// Strukturnya sama persis dengan objek privacy di atas (title, subtitle, summary, sections, faq).
 const terms = {
   id: {
     title: "Syarat dan Ketentuan Layanan",
@@ -888,5 +900,9 @@ const terms = {
   },
 };
 
+// LEGAL_DOCS: kumpulan dokumen. Cara baca: LEGAL_DOCS[jenis][bahasa], mis. LEGAL_DOCS.terms.id.
+// Dipakai oleh: LegalDocument.jsx dan TermsConsentGate.jsx.
 export const LEGAL_DOCS = { privacy, terms };
+// LEGAL_PATHS: alamat halaman tiap dokumen (app/privacy-policy dan app/terms-of-service).
+// Dipakai oleh: LegalDocument.jsx, TermsConsentGate.jsx, components/features/profile/ProfileModal.jsx.
 export const LEGAL_PATHS = { privacy: "/privacy-policy", terms: "/terms-of-service" };

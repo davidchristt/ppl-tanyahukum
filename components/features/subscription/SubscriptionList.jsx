@@ -1,4 +1,7 @@
 "use client";
+// File ini berisi SubscriptionList: pop-up langganan paket Pro dengan 2 langkah
+// (1. pilih paket → SubscriptionSelect, 2. konfirmasi → SubscriptionSummary).
+// Pembayaran memakai pop-up Midtrans Snap (window.snap, skripnya dimuat di app/layout.js).
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -9,6 +12,27 @@ import SubscriptionSummary from "./SubscriptionSummary";
 
 import { createCheckout } from "@/lib/client/payment";
 
+/**
+ * SubscriptionList — pop-up utama untuk memilih dan membayar paket langganan.
+ * Dipakai oleh: components/layout/AppShell.jsx (saat event "open-subscription") dan
+ *   app/(subscription)/subscription/page.js (halaman /subscription).
+ *   (app/(data)/pusat-data/page.js juga meng-import-nya, tetapi tidak merendernya.)
+ * Props:
+ *  - user: data user yang login (wajib punya `id` untuk membayar).
+ *  - onComplete: fungsi menutup pop-up (dari AppShell). Jika tidak ada, tombol tutup memakai router.back().
+ * State:
+ *  - selected: id paket yang dipilih ("basic" | "pro"), default "pro".
+ *  - step: langkah saat ini ("select" = pilih paket, "summary" = konfirmasi pembayaran).
+ *  - showSuccess: true = tampilkan notifikasi "Pembayaran Berhasil!".
+ *  - isLoading: true selama menunggu server membuat transaksi.
+ * Ref:
+ *  - isSnapOpen: penanda apakah pop-up Midtrans sedang terbuka (mencegah dibuka dua kali).
+ * Alur:
+ *  1. Langkah "select": pengguna memilih paket di SubscriptionSelect lalu lanjut.
+ *  2. Langkah "summary": SubscriptionSummary menampilkan ringkasan; tombol bayar → handleCheckout.
+ *  3. handleCheckout membuat transaksi di server lalu membuka pop-up Midtrans.
+ *  4. Bayar sukses → data user diperbarui, pop-up ditutup, halaman dimuat ulang ke /chatbot.
+ */
 export default function SubscriptionList({ user, onComplete }) {
   const [selected, setSelected] = useState("pro");
   const [step, setStep] = useState("select");
@@ -16,10 +40,13 @@ export default function SubscriptionList({ user, onComplete }) {
   const [isLoading, setIsLoading] = useState(false);
 
   // Guard: prevent calling snap.pay while popup is already open
+  // useRef = "kotak" penyimpan nilai yang TIDAK memicu render ulang saat diubah (akses lewat .current).
+  // Cocok untuk penanda seperti ini yang tidak perlu ditampilkan di layar.
   const isSnapOpen = useRef(false);
 
   const router = useRouter();
 
+  // Data paket yang ditampilkan. Harga di sini hanya teks tampilan; harga sebenarnya ditentukan server (PRO_PRICE).
   const plans = [
     {
       id: "basic",
@@ -44,11 +71,28 @@ export default function SubscriptionList({ user, onComplete }) {
     },
   ];
 
+  // Ambil objek paket lengkap yang id-nya sama dengan `selected`.
   const selectedPlan = plans.find((p) => p.id === selected);
 
   // =========================
   // HANDLE CHECKOUT
   // =========================
+  /**
+   * handleCheckout — memulai pembayaran paket Pro lewat Midtrans Snap.
+   * Dipakai oleh: SubscriptionSummary (prop onPay) saat tombol bayar diklik.
+   * API: createCheckout (lib/client/payment.js) → POST /api/payment/checkout, body { userId },
+   *   balasan { token, redirect_url } (token transaksi Midtrans). Gagal → { error } (mis. 401, 403, 404,
+   *   atau "Anda sudah berlangganan PRO tanpa batas waktu.").
+   *   Setelah bayar sukses: GET /api/profile untuk mengambil data user terbaru.
+   * Alur:
+   *  1. Berhenti jika pop-up Midtrans sudah terbuka atau masih loading (cegah klik ganda).
+   *  2. Berhenti jika user tidak punya id, atau paket yang dipilih bukan "pro".
+   *  3. Minta token transaksi ke server.
+   *  4. Buka pop-up Midtrans: window.snap.pay(token, { onSuccess, onPending, onError, onClose }).
+   *  5. onSuccess: ambil profil terbaru → simpan ke localStorage → event "auth-change" → tutup pop-up →
+   *     tampilkan notifikasi sukses → pindah dan muat ulang halaman /chatbot.
+   *  6. onPending / onError: beri tahu lewat alert. onClose: hanya reset penanda.
+   */
   const handleCheckout = async () => {
     // Prevent duplicate calls while Snap popup is already active
     if (isSnapOpen.current || isLoading) return;
@@ -67,6 +111,8 @@ export default function SubscriptionList({ user, onComplete }) {
 
       isSnapOpen.current = true;
 
+      // window.snap berasal dari skrip Midtrans (snap.js) yang dimuat di app/layout.js.
+      // Objek kedua berisi fungsi-fungsi yang dipanggil Midtrans sesuai hasil pembayaran.
       window.snap.pay(data.token, {
         onSuccess: async function (result) {
           console.log("[SNAP SUCCESS]", result);
@@ -97,6 +143,8 @@ export default function SubscriptionList({ user, onComplete }) {
 
           // 6. Redirect ke /chatbot & Hard Reload untuk memastikan UI bersih dan flow berakhir
           router.push("/chatbot");
+          // Setelah 300 ms, paksa browser memuat ulang halaman penuh (window.location.href),
+          // supaya semua komponen membaca data user baru dari awal.
           setTimeout(() => {
             window.location.href = "/chatbot";
           }, 300);
@@ -127,6 +175,13 @@ export default function SubscriptionList({ user, onComplete }) {
   // =========================
   // CLOSE MODAL
   // =========================
+  /**
+   * handleClose — menutup pop-up langganan.
+   * Dipakai oleh: klik latar gelap, tombol X, dan SubscriptionSelect (prop onClose).
+   * Alur:
+   *  1. Jika induk memberi onComplete (AppShell), panggil itu.
+   *  2. Jika tidak (mis. di halaman /subscription), kembali ke halaman sebelumnya (router.back()).
+   */
   const handleClose = () => {
     if (onComplete) onComplete();
     else router.back();
@@ -135,6 +190,7 @@ export default function SubscriptionList({ user, onComplete }) {
   // =========================
   // RENDER
   // =========================
+  // Saat kode dijalankan di server, `document` belum ada → jangan render (createPortal butuh document.body).
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -255,6 +311,7 @@ export default function SubscriptionList({ user, onComplete }) {
 
               {/* ── Body ── */}
               <div className="flex-1 overflow-y-auto custom-scrollbar p-8">
+                {/* Langkah 1 (select) dan langkah 2 (summary) bergantian sesuai state `step`. */}
                 {step === "select" && (
                   <SubscriptionSelect
                     plans={plans}

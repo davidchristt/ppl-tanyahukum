@@ -1,9 +1,16 @@
+// =====================================================================
+// Endpoint: /api/payment/checkout
+// Method  : POST (mulai pembayaran langganan PRO lewat Midtrans Snap)
+// Ringkasan: mencatat transaksi PENDING di database lalu meminta token/URL pembayaran ke Midtrans.
+//            Status lunasnya nanti dikabarkan Midtrans ke /api/payment/webhook.
+// =====================================================================
 import { NextResponse } from "next/server";
 import Midtrans from "midtrans-client";
 import prisma from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { PRO_PRICE, PRO_DURATION_DAYS } from "@/lib/subscription";
 
+// Klien Midtrans Snap (halaman pembayaran siap pakai dari Midtrans), memakai kunci dari .env
 const snap = new Midtrans.Snap({
   // Default sandbox (perilaku lama). Set MIDTRANS_IS_PRODUCTION=true saat go-live.
   isProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
@@ -11,6 +18,22 @@ const snap = new Midtrans.Snap({
   clientKey: process.env.MIDTRANS_CLIENT_KEY,
 });
 
+/**
+ * [POST /api/payment/checkout] — membuat transaksi pembayaran PRO dan mengembalikan link bayarnya.
+ * Dipanggil oleh: lib/client/payment.js → createCheckout() (dipakai
+ *   components/features/subscription/SubscriptionList.jsx).
+ * Input (body JSON, opsional): { userId } — hanya untuk kompatibilitas; harus sama dengan user di token.
+ * Alur:
+ *  1. Cek sesi login (getSession) → 401.
+ *  2. Bila body.userId dikirim tapi beda dengan user di token → 403.
+ *  3. Ambil email & paket user → 404 bila tidak ada.
+ *  4. User PRO tanpa tanggal berakhir tidak perlu bayar → 400. PRO 30 hari boleh memperpanjang.
+ *  5. Buat orderId unik "TRX-<waktu>-<5 huruf awal userId>" dan simpan Transaction berstatus PENDING.
+ *  6. Minta transaksi ke Midtrans (snap.createTransaction) → dapat token & redirect_url.
+ *  7. Simpan redirect_url ke kolom paymentUrl.
+ * Balasan: 200 { token, redirect_url }; 400 / 401 / 403 / 404 { error }; 500 { error: "Gagal membuat transaksi" }.
+ * Keamanan: identitas dari cookie JWT (bukan dari body) mencegah IDOR, yaitu membuat transaksi atas nama orang lain.
+ */
 export async function POST(req) {
   try {
     // Identitas selalu dari JWT cookie, bukan dari body (cegah IDOR)

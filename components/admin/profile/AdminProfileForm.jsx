@@ -1,7 +1,31 @@
 "use client";
+// AdminProfileForm.jsx — form di popup pengaturan admin. Satu komponen, dua tampilan:
+//  - activeTab "profile"  → form nama & email.
+//  - activeTab "keamanan" → form ganti kata sandi (+ popup konfirmasi).
+// Keduanya mengirim PATCH ke /api/admin/users/{id}.
 
 import { useState, useEffect } from "react";
 
+/**
+ * [AdminProfileForm] — Form ubah profil atau kata sandi admin, tergantung activeTab.
+ * Dipakai oleh: AdminProfileModal.jsx (tab "profile" dan tab "keamanan").
+ * Props:
+ *  - activeTab: "profile" atau "keamanan" — menentukan form mana yang ditampilkan.
+ *  - userData: data admin { id, nama/name, email, role, ... }.
+ *  - updateLocalUser: fungsi dari AppShell untuk memperbarui data user di state + localStorage.
+ * State:
+ *  - formData: isi form profil { nama, email }.
+ *  - securityForm: isi form sandi { currentPassword, newPassword, confirmPassword }.
+ *  - showCurrent / showNew / showConfirm: true = sandi di kolom itu ditampilkan sebagai teks biasa.
+ *  - errors: pesan error validasi ({ nama, email } untuk profil, { security } untuk sandi).
+ *  - isSaving: true selama request ke server berjalan (tombol nonaktif + spinner).
+ *  - toast: notifikasi kecil { message, type: "success"|"error" } atau null.
+ *  - showConfirmModal: true = popup "Konfirmasi Ubah Password" tampil.
+ * Alur:
+ *  1. Setiap userData/activeTab berubah → isi ulang form profil, kosongkan form sandi & error.
+ *  2. Tab profil: handleSaveProfile (validasi → PATCH → updateLocalUser → toast).
+ *  3. Tab keamanan: handleInitialSecuritySubmit (validasi) → popup konfirmasi → handleConfirmedSecuritySave.
+ */
 export default function AdminProfileForm({ activeTab, userData, updateLocalUser }) {
   const [formData, setFormData] = useState({ nama: "", email: "" });
 
@@ -20,6 +44,8 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
   const [toast, setToast] = useState(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
+  // Sinkronkan isi form dengan data terbaru. Dijalankan ulang bila userData atau activeTab berubah
+  // (lihat array dependensi), misalnya setelah profil disimpan atau admin pindah tab.
   useEffect(() => {
     setFormData({
       nama: userData.nama || userData.name || "",
@@ -29,15 +55,33 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
     setErrors({});
   }, [userData, activeTab]);
 
+  /**
+   * [showToast] — Menampilkan notifikasi kecil di atas form selama 3 detik.
+   * Dipakai oleh: handleSaveProfile dan handleConfirmedSecuritySave (file ini).
+   * Alur:
+   *  1. Simpan { message, type } ke state toast (hijau = success, merah = error).
+   *  2. Setelah 3000 ms, toast dikosongkan lagi (null).
+   */
   const showToast = (message, type = "success") => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
   };
 
+  /**
+   * [handleSaveProfile] — Memvalidasi lalu menyimpan nama & email admin ke server.
+   * Dipakai oleh: tombol "Simpan Perubahan" di tab profil.
+   * Alur:
+   *  1. Validasi: nama tidak kosong, email tidak kosong dan formatnya cocok dengan pola regex.
+   *  2. PATCH /api/admin/users/{userData.id} dengan body { name, email, role }.
+   *     (role ikut dikirim agar tidak berubah; server menolak admin menurunkan role-nya sendiri.)
+   *  3. Balasan sukses (200): objek user terbaru. Error: { error } dengan status 400/404/409.
+   *  4. Jika ok → updateLocalUser (nama & email) + toast sukses; jika gagal → toast error.
+   */
   const handleSaveProfile = async () => {
     const newErrors = {};
 
     if (!formData.nama.trim()) newErrors.nama = "Nama tidak boleh kosong!";
+    // Regex sederhana: "teks@teks.teks" tanpa spasi.
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!formData.email.trim()) newErrors.email = "Email tidak boleh kosong!";
     else if (!emailPattern.test(formData.email)) newErrors.email = "Format email tidak valid!";
@@ -76,6 +120,15 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
     }
   };
 
+  /**
+   * [handleInitialSecuritySubmit] — Langkah 1 ganti sandi: validasi isian lalu buka popup konfirmasi.
+   * Dipakai oleh: tombol "Ubah Kata Sandi" di tab keamanan.
+   * Alur:
+   *  1. Semua kolom wajib diisi.
+   *  2. Sandi baru minimal 8 karakter.
+   *  3. Sandi baru harus sama dengan konfirmasi.
+   *  4. Jika lolos → showConfirmModal = true (belum mengirim apa pun ke server).
+   */
   const handleInitialSecuritySubmit = () => {
     setErrors({});
     if (!securityForm.currentPassword || !securityForm.newPassword || !securityForm.confirmPassword) {
@@ -93,6 +146,18 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
     setShowConfirmModal(true);
   };
 
+  /**
+   * [handleConfirmedSecuritySave] — Langkah 2 ganti sandi: kirim ke server setelah admin klik "Ya, Ubah".
+   * Dipakai oleh: tombol "Ya, Ubah" di popup konfirmasi (file ini).
+   * Alur:
+   *  1. Tutup popup konfirmasi, nyalakan isSaving.
+   *  2. PATCH /api/admin/users/{userData.id} dengan body { role, currentPassword, password }.
+   *  3. Jika ok → toast sukses + kosongkan form; jika gagal → tampilkan pesan "error" dari server.
+   * Catatan PENTING: route PATCH /api/admin/users/[id] saat ini hanya menyimpan field
+   *  role, tier, promptLimit, email, name, dan avatarUrl. Field currentPassword dan password
+   *  TIDAK dibaca di sana, sehingga server membalas 200 (toast "berhasil") padahal kata sandi
+   *  kemungkinan besar tidak berubah. Perlu dicek/diperbaiki di sisi API.
+   */
   const handleConfirmedSecuritySave = async () => {
     setShowConfirmModal(false);
     setIsSaving(true);
@@ -134,6 +199,7 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
         )}
 
         {/* ======================= TAB PROFILE ======================= */}
+        {/* Saat mengetik, error untuk kolom itu dihapus agar pesan merah hilang. */}
         {activeTab === "profile" && (
           <>
             <div className="space-y-2">
@@ -169,6 +235,7 @@ export default function AdminProfileForm({ activeTab, userData, updateLocalUser 
         )}
 
         {/* ======================= TAB KEAMANAN ======================= */}
+        {/* Tombol ikon mata membalik showCurrent/showNew/showConfirm → type input berganti "text"/"password". */}
         {activeTab === "keamanan" && (
           <>
             <div className="space-y-2">

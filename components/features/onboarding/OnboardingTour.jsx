@@ -1,10 +1,15 @@
 "use client";
+// File ini berisi OnboardingTour: tutorial singkat (5 langkah) untuk user yang baru login.
+// Pertama muncul pertanyaan "Mau lihat tutorial?" (WelcomePrompt); jika ya, setiap fitur
+// disorot satu per satu (TourStep) dengan kotak penjelasan di sampingnya.
+// Status "sudah selesai" disimpan di localStorage per akun agar tidak muncul lagi.
 
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 // Tutorial singkat untuk user yang baru login.
 // Elemen yang disorot ditandai dengan atribut data-tour="..." di komponen terkait.
+// (chat-input di ChatArea.jsx, nav-dashboard & nav-pusat-data & profile di Sidebar.jsx, subscription di Header.jsx)
 const STEPS = [
   {
     target: "chat-input",
@@ -34,35 +39,77 @@ const STEPS = [
 ];
 
 const PADDING = 6; // jarak sorotan dari tepi elemen
-const TOOLTIP_W = 300;
+const TOOLTIP_W = 300; // lebar kotak penjelasan (piksel)
 
+/**
+ * storageKey — membuat nama kunci localStorage penanda tutorial selesai untuk satu akun.
+ * Dipakai oleh: OnboardingTour (cek apakah perlu bertanya & menandai selesai).
+ * Alur:
+ *  1. Gabungkan awalan "tanyahukum_tour_done_" dengan id user, mis. "tanyahukum_tour_done_abc123".
+ * Catatan: kunci dibuat per user sehingga akun lain di browser yang sama tetap ditawari tutorial.
+ */
 const storageKey = (userId) => `tanyahukum_tour_done_${userId}`;
 
+/**
+ * OnboardingTour — pengatur utama tutorial: memutuskan kapan bertanya, kapan menampilkan langkah, dan kapan selesai.
+ * Dipakai oleh: app/(chat)/chatbot/page.js. Halaman itu baru memberi `user` setelah urusan persetujuan
+ *   syarat & ketentuan selesai (termsSettled); sebelum itu `user` = null sehingga tutorial tidak muncul.
+ * Props:
+ *  - user: data user yang login (dipakai id dan name), atau null.
+ * State:
+ *  - phase: tahap tutorial: "idle" (tidak tampil), "ask" (tanya mau tutorial?), "tour" (sedang tutorial).
+ *  - step: nomor langkah saat ini (0 sampai STEPS.length - 1).
+ * Alur:
+ *  1. Jika user login dan belum ada penanda selesai di localStorage → phase = "ask".
+ *  2. "Mulai tutorial" → phase = "tour" mulai dari langkah 0; "Lewati" → finish.
+ *  3. Selama "tour": Lanjut menambah step; di langkah terakhir Lanjut = finish.
+ *  4. finish menyimpan penanda ke localStorage dan kembali ke "idle".
+ *  5. Event "start-tour" di window juga bisa memulai tutorial kapan saja.
+ */
 export default function OnboardingTour({ user }) {
   const [phase, setPhase] = useState("idle"); // idle | ask | tour
   const [step, setStep] = useState(0);
 
   // Tanya sekali per akun setelah login
+  // Jalan ulang setiap id user berubah (mis. login, logout, atau ganti akun).
   useEffect(() => {
     if (!user?.id) {
       setPhase("idle");
       return;
     }
+    // try/catch kosong: jika localStorage tidak bisa diakses (mis. diblokir browser), abaikan saja tanpa error.
     try {
       if (!localStorage.getItem(storageKey(user.id))) setPhase("ask");
     } catch {}
   }, [user?.id]);
 
   // Bisa dipanggil ulang dari mana saja: window.dispatchEvent(new Event("start-tour"))
+  // Catatan: saat ini belum ada file lain yang mengirim event "start-tour".
   useEffect(() => {
+    /**
+     * start — memulai tutorial dari langkah pertama.
+     * Dipakai oleh: event "start-tour" pada window.
+     * Alur:
+     *  1. Set step ke 0, lalu phase ke "tour".
+     */
     const start = () => {
       setStep(0);
       setPhase("tour");
     };
     window.addEventListener("start-tour", start);
+    // Cleanup: lepas pendengar saat komponen hilang.
     return () => window.removeEventListener("start-tour", start);
   }, []);
 
+  /**
+   * finish — mengakhiri tutorial (selesai atau dilewati) dan mencatatnya agar tidak ditanyakan lagi.
+   * Dipakai oleh: WelcomePrompt (onSkip), TourStep (onSkip), dan onNext di langkah terakhir.
+   * Alur:
+   *  1. Jika ada user, simpan "1" ke localStorage dengan kunci storageKey(user.id).
+   *  2. Set phase ke "idle" (tutorial hilang).
+   * Catatan: useCallback membuat fungsi ini tetap sama selama user.id tidak berubah,
+   *   sehingga tidak memicu ulang useEffect di TourStep yang bergantung padanya.
+   */
   const finish = useCallback(() => {
     try {
       if (user?.id) localStorage.setItem(storageKey(user.id), "1");
@@ -84,6 +131,8 @@ export default function OnboardingTour({ user }) {
   }
 
   if (phase === "tour") {
+    // onNext: jika belum langkah terakhir, maju 1 langkah; jika sudah, selesaikan tutorial.
+    // onBack: mundur 1 langkah, tapi tidak kurang dari 0 (Math.max).
     return (
       <TourStep
         step={step}
@@ -99,6 +148,17 @@ export default function OnboardingTour({ user }) {
 
 /* ─── Pertanyaan awal ─────────────────────────────────────────────────────── */
 
+/**
+ * WelcomePrompt — kotak sapaan yang menanyakan apakah user mau melihat tutorial.
+ * Dipakai oleh: OnboardingTour di file ini (saat phase === "ask").
+ * Props:
+ *  - name: nama user; hanya kata pertama yang ditampilkan ("Selamat datang, Budi!").
+ *  - onStart: dijalankan saat tombol "Mulai tutorial" diklik.
+ *  - onSkip: dijalankan saat tombol "Lewati" diklik.
+ * State: tidak ada.
+ * Alur:
+ *  1. Tampilkan logo, sapaan, penjelasan singkat, dan dua tombol, langsung di <body> lewat createPortal.
+ */
 function WelcomePrompt({ name, onStart, onSkip }) {
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm px-4">
@@ -134,6 +194,14 @@ function WelcomePrompt({ name, onStart, onSkip }) {
 
 /* ─── Langkah tutorial dengan sorotan ─────────────────────────────────────── */
 
+/**
+ * findTarget — mencari elemen halaman yang punya atribut data-tour sesuai nama, dan sedang terlihat.
+ * Dipakai oleh: TourStep di file ini (untuk mengukur posisi & mengecek apakah elemen ada).
+ * Alur:
+ *  1. Ambil semua elemen dengan data-tour="name" (querySelectorAll), ubah jadi array ([...]).
+ *  2. Kembalikan elemen pertama yang lebar dan tingginya > 0 (artinya benar-benar tampil di layar).
+ *  3. Jika tidak ada, hasilnya undefined.
+ */
 function findTarget(name) {
   // Ambil elemen yang terlihat (mis. input chat ada dua versi, hanya satu yang tampil)
   return [...document.querySelectorAll(`[data-tour="${name}"]`)].find((el) => {
@@ -142,14 +210,42 @@ function findTarget(name) {
   });
 }
 
+/**
+ * TourStep — menampilkan satu langkah tutorial: lubang sorotan di sekitar elemen target + kotak penjelasan.
+ * Dipakai oleh: OnboardingTour di file ini (saat phase === "tour").
+ * Props:
+ *  - step: nomor langkah saat ini (indeks di STEPS).
+ *  - onNext: maju ke langkah berikutnya (atau selesai di langkah terakhir).
+ *  - onBack: mundur satu langkah.
+ *  - onSkip: hentikan tutorial.
+ * State:
+ *  - rect: posisi & ukuran elemen target di layar { top, left, width, height }, atau null jika tidak ditemukan.
+ * Alur:
+ *  1. Cari elemen target, gulir agar terlihat, lalu ukur posisinya; ukur ulang saat jendela di-resize/di-scroll.
+ *  2. Pasang tombol keyboard: → / Enter = lanjut, ← = kembali, Esc = lewati.
+ *  3. Jika elemen target tidak ada (mis. layar terlalu kecil), lewati langkah ini otomatis setelah 300 ms.
+ *  4. Hitung posisi "lubang" sorotan dan posisi kotak penjelasan (kanan, bawah, atau atas elemen).
+ *  5. Gambar semuanya di <body> lewat createPortal.
+ */
 function TourStep({ step, onNext, onBack, onSkip }) {
   const current = STEPS[step];
   const [rect, setRect] = useState(null);
   const isLast = step === STEPS.length - 1;
 
   // Ukur posisi elemen target, ikuti saat resize/scroll
+  // useLayoutEffect mirip useEffect, tetapi jalan SEBELUM browser menggambar layar,
+  // sehingga sorotan langsung muncul di posisi yang benar (tidak "loncat").
   useLayoutEffect(() => {
+    // `frame` menyimpan nomor permintaan requestAnimationFrame agar bisa dibatalkan.
     let frame;
+    /**
+     * measure — mengukur posisi elemen target dan menyimpannya ke state rect.
+     * Dipakai oleh: useLayoutEffect ini (langsung) dan onChange (saat resize/scroll).
+     * Alur:
+     *  1. Cari elemen target; jika tidak ada, set rect = null dan berhenti.
+     *  2. Gulir halaman seperlunya agar elemen terlihat (scrollIntoView).
+     *  3. Ambil posisi elemen (getBoundingClientRect) dan simpan ke rect.
+     */
     const measure = () => {
       const el = findTarget(current.target);
       if (!el) {
@@ -161,12 +257,22 @@ function TourStep({ step, onNext, onBack, onSkip }) {
       setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
     };
     measure();
+    /**
+     * onChange — menjadwalkan pengukuran ulang saat ukuran jendela berubah atau halaman di-scroll.
+     * Dipakai oleh: event "resize" dan "scroll" pada window.
+     * Alur:
+     *  1. Batalkan jadwal pengukuran sebelumnya (jika ada).
+     *  2. Jadwalkan measure di frame gambar berikutnya (requestAnimationFrame).
+     * Catatan: cara ini mencegah measure dipanggil puluhan kali per detik saat scroll.
+     */
     const onChange = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
     window.addEventListener("resize", onChange);
+    // Argumen `true` = tangkap event scroll dari SEMUA elemen (bukan hanya scroll halaman utama).
     window.addEventListener("scroll", onChange, true);
+    // Cleanup: batalkan jadwal dan lepas semua pendengar saat langkah berganti / komponen hilang.
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", onChange);
@@ -175,7 +281,14 @@ function TourStep({ step, onNext, onBack, onSkip }) {
   }, [current.target]);
 
   // Keyboard: → / Enter lanjut, ← kembali, Esc lewati
+  // Dipasang ulang setiap onNext/onBack/onSkip berubah agar selalu memakai versi fungsi terbaru.
   useEffect(() => {
+    /**
+     * onKey — menerjemahkan tombol keyboard menjadi aksi tutorial.
+     * Dipakai oleh: event "keydown" pada window.
+     * Alur:
+     *  1. Escape → onSkip; ArrowRight / Enter → onNext; ArrowLeft → onBack.
+     */
     const onKey = (e) => {
       if (e.key === "Escape") onSkip();
       else if (e.key === "ArrowRight" || e.key === "Enter") onNext();
@@ -187,7 +300,9 @@ function TourStep({ step, onNext, onBack, onSkip }) {
 
   // Elemen tidak ditemukan (mis. layar terlalu kecil) → lanjut otomatis
   useEffect(() => {
+    // Elemen sudah ditemukan → tidak perlu apa-apa.
     if (rect !== null) return;
+    // Beri jeda 300 ms (siapa tahu elemen baru muncul), lalu cek sekali lagi sebelum melompat.
     const t = setTimeout(() => {
       if (!findTarget(current.target)) onNext();
     }, 300);
@@ -196,6 +311,7 @@ function TourStep({ step, onNext, onBack, onSkip }) {
 
   if (!rect) return null;
 
+  // "Lubang" sorotan = kotak elemen target ditambah jarak PADDING di keempat sisi.
   const hole = {
     top: rect.top - PADDING,
     left: rect.left - PADDING,
@@ -222,6 +338,7 @@ function TourStep({ step, onNext, onBack, onSkip }) {
       <div className="absolute inset-0" />
 
       {/* Sorotan: klik bagian yang disorot untuk lanjut */}
+      {/* Trik boxShadow "0 0 0 9999px" membuat bayangan raksasa di sekeliling tombol, sehingga seluruh layar gelap kecuali area sorotan. */}
       <button
         type="button"
         onClick={onNext}

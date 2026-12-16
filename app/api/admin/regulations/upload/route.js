@@ -1,7 +1,30 @@
+// =====================================================================
+// Endpoint: /api/admin/regulations/upload   (khusus ADMIN)
+// Method  : POST (unggah file PDF dokumen hukum ke Supabase Storage)
+// Ringkasan: hanya menyimpan FILE-nya dan mengembalikan URL publik; data dokumen di database
+//            disimpan terpisah lewat POST/PATCH /api/admin/regulations.
+// =====================================================================
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { requireAdmin } from '@/lib/security';
 
+/**
+ * [POST /api/admin/regulations/upload] — mengunggah file PDF ke bucket "legal-documents".
+ * Dipanggil oleh: components/admin/data/AdminDataModal.jsx (fetch("/api/admin/regulations/upload", { method: "POST" })).
+ * Input: multipart/form-data dengan field "file" (PDF, maks. 50MB).
+ * Alur:
+ *  1. requireAdmin() → 401/403.
+ *  2. File wajib ada, tipe application/pdf, ukuran ≤ 50MB → 400.
+ *  3. Buat Supabase admin client; bila bucket "legal-documents" belum ada → buat (public).
+ *  4. Cek isi file: 1024 byte pertama harus memuat tanda "%PDF-" → 400 bila tidak.
+ *  5. Bersihkan nama file dan beri awalan waktu (Date.now()) agar unik, lalu upload
+ *     (upsert: false = jangan menimpa file yang sudah ada).
+ *  6. Ambil URL publik file tersebut.
+ * Balasan: 200 { fileUrl, fileName, fileSize }; 400 / 401 / 403 / 500 { error }.
+ * Keamanan: dua lapis — middleware.js menolak request ke /api/admin tanpa token JWT ber-role ADMIN,
+ *   lalu requireAdmin() (lib/security.js) mengecek ulang role ADMIN langsung dari database
+ *   (401 bila belum login, 403 bila bukan admin).
+ */
 export async function POST(req) {
   try {
     const auth = await requireAdmin();
@@ -28,6 +51,7 @@ export async function POST(req) {
     const bucketName = "legal-documents";
 
     // Pastikan bucket ada
+    // listBuckets = ambil daftar "folder utama" (bucket) di Supabase Storage
     const { data: buckets } = await supabase.storage.listBuckets();
     const bucketExists = buckets?.find((b) => b.name === bucketName);
 

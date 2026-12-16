@@ -1,8 +1,34 @@
 "use client";
+// AdminDataModal.jsx — popup form TAMBAH / EDIT dokumen hukum di panel admin.
+// Kiri: area unggah file (klik atau drag & drop). Kanan: judul, kategori, deskripsi.
+// Proses simpan 2 langkah: (1) unggah file ke /api/admin/regulations/upload,
+// (2) kirim metadata ke induk lewat onSave (yang memanggil /api/admin/regulations).
 
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * [AdminDataModal] — Form unggah/ubah dokumen hukum.
+ * Dipakai oleh: AdminDataList.jsx (popup tambah & edit).
+ * Props:
+ *  - onClose: fungsi menutup popup.
+ *  - onSave: fungsi async dari AdminDataList (handleSave) yang menerima
+ *    { title, dokumen, deskripsi, kategori, fileSize, fileName, fileUrl }.
+ *  - initialData: dokumen lama untuk mode edit; null = mode tambah.
+ * State:
+ *  - formData: isi form { title, category, description }.
+ *  - selectedFile: file yang dipilih (objek File asli), atau objek palsu { name, size: 0, isExisting: true }
+ *    yang menandakan "pakai file lama" di mode edit.
+ *  - isUploading: true selama proses unggah/simpan (tombol nonaktif + spinner).
+ *  - errors: pesan error validasi { dokumen, title, description }.
+ *  - mounted: true setelah tampil di browser (syarat aman createPortal).
+ * Ref:
+ *  - fileInputRef: "pegangan" ke <input type="file"> yang tersembunyi, supaya bisa di-klik lewat kode.
+ * Alur:
+ *  1. Mode edit → isi form dari initialData dan tandai file lama sebagai isExisting.
+ *  2. Pilih/drop file → handleFileChange (judul otomatis dari nama file bila judul kosong).
+ *  3. Tombol simpan → handleSubmit (validasi → unggah bila file baru → onSave).
+ */
 export default function AdminDataModal({ onClose, onSave, initialData }) {
   const [formData, setFormData] = useState({
     title: "",
@@ -12,10 +38,12 @@ export default function AdminDataModal({ onClose, onSave, initialData }) {
   
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
+  // useRef = wadah nilai yang tidak memicu render ulang; di sini menyimpan elemen <input type="file">.
   const fileInputRef = useRef(null);
   const [errors, setErrors] = useState({});
   const [mounted, setMounted] = useState(false);
 
+  // Saat muncul (dan saat initialData berubah): tandai mounted dan, bila mode edit, isi form dengan data lama.
   useEffect(() => {
     setMounted(true);
     if (initialData) {
@@ -24,11 +52,20 @@ export default function AdminDataModal({ onClose, onSave, initialData }) {
         category: initialData.category || "Administrasi Negara",
         description: initialData.deskripsi || ""
       });
+      // Objek "file palsu" penanda file lama dipakai lagi (tidak perlu diunggah ulang).
       setSelectedFile({ name: initialData.dokumen, size: 0, isExisting: true });
     }
     return () => setMounted(false);
   }, [initialData]);
 
+  /**
+   * [handleFileChange] — Menyimpan file yang dipilih dan mengisi judul otomatis bila masih kosong.
+   * Dipakai oleh: <input type="file"> (onChange) dan handleDrop.
+   * Alur:
+   *  1. Jika ada file → simpan ke selectedFile.
+   *  2. Judul kosong → judul = nama file (setFormData dengan prev => agar memakai isi terbaru).
+   *  3. Hapus pesan error "dokumen" bila sebelumnya ada.
+   */
   const handleFileChange = (file) => {
     if (file) {
       setSelectedFile(file);
@@ -40,12 +77,33 @@ export default function AdminDataModal({ onClose, onSave, initialData }) {
     }
   };
 
+  /**
+   * [handleDrop] — Menangani file yang di-drag lalu dilepas ke area unggah.
+   * Dipakai oleh: area unggah (onDrop).
+   * Alur:
+   *  1. e.preventDefault() mencegah browser membuka file di tab baru.
+   *  2. Ambil file pertama dari e.dataTransfer.files lalu teruskan ke handleFileChange.
+   */
   const handleDrop = (e) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
     handleFileChange(file);
   };
 
+  /**
+   * [handleSubmit] — Memvalidasi form, mengunggah file (jika baru), lalu memanggil onSave.
+   * Dipakai oleh: tombol "Upload Dokumen Hukum" / "Simpan Perubahan".
+   * Alur:
+   *  1. Validasi: file, judul, dan deskripsi wajib ada.
+   *  2. Default: pakai fileUrl/ukuran lama (mode edit).
+   *  3. Jika file BARU (bukan isExisting): POST /api/admin/regulations/upload dengan body FormData
+   *     berisi field "file". Balasan sukses: { fileUrl, fileName, fileSize }; gagal: { error }.
+   *  4. Panggil onSave({ title, dokumen, deskripsi, kategori, fileSize, fileName, fileUrl }).
+   *  5. Error apa pun → alert; finally matikan isUploading.
+   * Catatan: teks di form menulis "PDF, DOCX" dan "Max 10 MB", tetapi route upload hanya menerima
+   *  PDF dengan batas 50 MB. Di mode edit tanpa ganti file, fileName yang dikirim = judul lama
+   *  (karena selectedFile.name diisi dari initialData.dokumen).
+   */
   const handleSubmit = async () => {
     const newErrors = {};
     if (!selectedFile) newErrors.dokumen = "File dokumen wajib diunggah";
@@ -124,6 +182,8 @@ export default function AdminDataModal({ onClose, onSave, initialData }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
             
             {/* LEFT SIDE: UPLOAD WORKFLOW */}
+            {/* Area unggah: onDragOver + preventDefault wajib agar onDrop bisa terpicu.
+                Klik area → fileInputRef.current.click() membuka dialog pilih file dari input tersembunyi. */}
             <div className="space-y-6">
               <div className="space-y-2">
                 <label className="text-[10px] font-black text-gray-400 dark:text-gray-500 uppercase tracking-widest ml-1 transition-colors">Sumber Dokumen</label>
@@ -264,5 +324,6 @@ export default function AdminDataModal({ onClose, onSave, initialData }) {
     </div>
   );
 
+  // Hanya render popup (ke <body>) bila sudah di browser.
   return mounted ? createPortal(modalContent, document.body) : null;
 }

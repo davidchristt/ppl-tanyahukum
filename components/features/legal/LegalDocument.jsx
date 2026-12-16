@@ -12,6 +12,19 @@ const LANGS = [
 ];
 
 // Format sebaris: **tebal** dan *miring*
+/**
+ * Inline — mengubah teks dengan tanda **tebal** dan *miring* menjadi elemen <strong>/<em>.
+ * Dipakai oleh: Block dan LegalDocument (file ini) untuk ringkasan, paragraf, tabel, dan FAQ.
+ * Props:
+ *  - text: teks mentah yang mungkin berisi **...** atau *...*.
+ * State: tidak ada.
+ * Alur:
+ *  1. Pecah teks dengan regex menjadi potongan: "**...**", "*...*", atau teks biasa
+ *     (tanda kurung ( ) di regex membuat bagian pemisah ikut disimpan). filter(Boolean) membuang potongan kosong.
+ *  2. Potongan diawali "**" → <strong> (buang 2 karakter di depan & belakang).
+ *  3. Potongan diawali "*" → <em>; selain itu → <span> biasa.
+ * Catatan: urutan cek penting — "**" harus dicek sebelum "*".
+ */
 function Inline({ text }) {
   const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g).filter(Boolean);
   return parts.map((p, i) => {
@@ -22,6 +35,21 @@ function Inline({ text }) {
 }
 
 // Dipakai juga oleh layar persetujuan (TermsConsentGate)
+/**
+ * Block — menampilkan satu "blok isi" dokumen sesuai jenisnya.
+ * Dipakai oleh: LegalDocument (file ini) dan DocumentView di TermsConsentGate.jsx.
+ * Props:
+ *  - block: salah satu bentuk berikut (lihat legalContent.js):
+ *      "teks"                    → paragraf
+ *      { list: [...] }           → daftar poin
+ *      { note: "..." }           → kotak catatan kuning
+ *      { table: { head, rows } } → tabel
+ * State: tidak ada.
+ * Alur:
+ *  1. Cek jenis blok satu per satu (string → list → note → table).
+ *  2. Render tampilan yang sesuai; semua teks diformat lewat Inline.
+ *  3. Jika bentuk tidak dikenali → null (tidak menampilkan apa-apa).
+ */
 export function Block({ block }) {
   if (typeof block === "string") {
     return <p className="leading-relaxed"><Inline text={block} /></p>;
@@ -74,10 +102,24 @@ export function Block({ block }) {
   return null;
 }
 
+/**
+ * LegalDocument — halaman lengkap dokumen legal (Kebijakan Privasi atau Syarat & Ketentuan), dua bahasa.
+ * Dipakai oleh: app/privacy-policy/page.js (type="privacy") dan app/terms-of-service/page.js (type="terms").
+ * Props:
+ *  - type: "privacy" atau "terms" — dokumen mana yang ditampilkan.
+ * State:
+ *  - lang: bahasa aktif, "id" atau "en".
+ * Alur:
+ *  1. Tentukan bahasa awal (dari URL ?lang=, lalu localStorage, lalu default "id").
+ *  2. Setiap bahasa/jenis berubah → perbarui atribut lang di <html> dan judul tab browser.
+ *  3. Sebelum mencetak, buka semua FAQ agar jawabannya ikut tercetak.
+ *  4. Render bilah atas (pilih bahasa, cetak), daftar isi, ringkasan, bab-bab, FAQ, dan footer.
+ */
 export default function LegalDocument({ type }) {
   const [lang, setLang] = useState("id");
 
   // Bahasa awal: ?lang= di URL → pilihan terakhir → Indonesia
+  // [] = hanya sekali saat halaman tampil. try/catch: localStorage bisa diblokir browser (mis. mode privat).
   useEffect(() => {
     let initial = "id";
     try {
@@ -88,6 +130,7 @@ export default function LegalDocument({ type }) {
     setLang(initial);
   }, []);
 
+  // Dependensi [lang, type]: setiap bahasa atau jenis dokumen berubah, perbarui <html lang> dan judul tab.
   useEffect(() => {
     document.documentElement.lang = lang;
     const doc = LEGAL_DOCS[type][lang];
@@ -96,11 +139,26 @@ export default function LegalDocument({ type }) {
 
   // Saat dicetak / disimpan PDF: buka semua FAQ agar jawabannya ikut tercetak
   useEffect(() => {
+    /**
+     * openAll — membuka (expand) semua elemen <details> FAQ di dalam <article>.
+     * Dipakai oleh: event "beforeprint" (bawaan browser, terpicu tepat sebelum mencetak).
+     * Alur:
+     *  1. Cari semua "article details" lalu set d.open = true.
+     */
     const openAll = () => document.querySelectorAll("article details").forEach((d) => { d.open = true; });
     window.addEventListener("beforeprint", openAll);
     return () => window.removeEventListener("beforeprint", openAll);
   }, []);
 
+  /**
+   * changeLang — mengganti bahasa dokumen.
+   * Dipakai oleh: tombol ID / EN di bilah atas.
+   * Alur:
+   *  1. Set state lang.
+   *  2. Simpan pilihan ke localStorage (kunci LANG_KEY) agar diingat.
+   *  3. Ubah ?lang= di alamat URL tanpa memuat ulang halaman (history.replaceState),
+   *     sehingga tautan yang dibagikan membuka bahasa yang sama.
+   */
   const changeLang = (next) => {
     setLang(next);
     try {
@@ -111,6 +169,7 @@ export default function LegalDocument({ type }) {
     } catch {}
   };
 
+  // doc = isi dokumen sesuai jenis & bahasa; t = teks label tampilan; otherType = dokumen "satunya" (untuk tautan di footer).
   const doc = LEGAL_DOCS[type][lang];
   const t = UI[lang];
   const otherType = type === "privacy" ? "terms" : "privacy";

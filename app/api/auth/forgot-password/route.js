@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/auth/forgot-password
+// Method  : POST (minta link reset password lewat email)
+// Ringkasan: membuat token reset acak, menyimpan versi hash-nya di database (berlaku 1 jam),
+//            lalu mengirim link /reset-password?token=... ke email user.
+// =====================================================================
 // app/api/auth/forgot-password/route.js
 
 import { NextResponse } from 'next/server';
@@ -5,8 +11,16 @@ import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { sendResetPasswordEmail } from '@/lib/email';
 
+// Penyimpanan hitungan request per IP di memori server (hilang bila server restart)
 const rateLimitMap = new Map();
 
+/**
+ * [helper] isRateLimited — pembatas jumlah permintaan khusus endpoint ini.
+ * Dipanggil oleh: POST di file ini.
+ * Input: ip (alamat IP pengirim).
+ * Alur: setiap IP boleh 3 permintaan dalam jendela 15 menit; setelah 15 menit hitungan diulang dari 1.
+ * Balasan: true = sudah melewati batas (tolak), false = masih boleh.
+ */
 function isRateLimited(ip) {
   const now = Date.now();
   const windowMs = 15 * 60 * 1000;
@@ -32,6 +46,24 @@ function isRateLimited(ip) {
   return false;
 }
 
+/**
+ * [POST /api/auth/forgot-password] — mengirim email berisi link untuk membuat password baru.
+ * Dipanggil oleh: lib/client/auth.js → requestPasswordReset() (dipakai
+ *   components/features/auth/ForgotPasswordForm.jsx).
+ * Input (body JSON): { email }
+ * Alur:
+ *  1. Ambil IP pengirim, cek isRateLimited (3x / 15 menit) → 429.
+ *  2. Rapikan email (trim + huruf kecil), wajib diisi & format benar → 400.
+ *  3. Cari User berdasarkan email. Bila tidak ada, tetap balas pesan sukses yang sama.
+ *  4. Buat token acak 32 byte (crypto.randomBytes), lalu simpan HASH SHA-256-nya ke kolom
+ *     resetToken + resetTokenExpiry (1 jam dari sekarang).
+ *  5. Kirim email berisi link reset (token asli ada di link, bukan di database).
+ * Balasan: 200 { message: "Jika email terdaftar, link reset telah dikirim." }
+ *   (+ resetUrl hanya saat NODE_ENV = development); 400 / 429 / 500 { error }.
+ * Keamanan: pesan selalu sama, jadi orang lain tidak bisa menebak email mana yang terdaftar
+ *   (anti user-enumeration); database hanya menyimpan hash token, sehingga bocornya database
+ *   tidak langsung membocorkan link reset.
+ */
 export async function POST(request) {
   try {
     const ip =
@@ -76,6 +108,7 @@ export async function POST(request) {
       return NextResponse.json({ message: genericMessage });
     }
 
+    // Token asli (dikirim ke email) dan hash-nya (disimpan di database)
     const resetToken = crypto.randomBytes(32).toString('hex');
     const hashedToken = crypto
       .createHash('sha256')

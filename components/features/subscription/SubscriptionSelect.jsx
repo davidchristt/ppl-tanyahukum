@@ -1,5 +1,25 @@
 "use client";
+// File ini berisi SubscriptionSelect: langkah 1 pada pop-up langganan, yaitu
+// daftar kartu paket (Basic & Pro) yang bisa dipilih. Paket yang sedang dipakai
+// pengguna diberi tanda "Aktif" dan tidak bisa dipilih.
 
+/**
+ * SubscriptionSelect — menampilkan kartu-kartu paket langganan untuk dipilih.
+ * Dipakai oleh: components/features/subscription/SubscriptionList.jsx (saat step === "select", dengan embedded).
+ * Props:
+ *  - plans: daftar paket { id, name, price, benefits[] } dari SubscriptionList.
+ *  - selected: id paket yang sedang dipilih.
+ *  - setSelected: fungsi untuk mengganti paket terpilih (milik SubscriptionList).
+ *  - setStep: fungsi untuk pindah langkah (dipakai untuk lanjut ke "summary").
+ *  - user: data user (dipakai `tier`-nya untuk menandai paket yang sedang aktif).
+ *  - onClose: menutup pop-up (hanya dipakai di mode berdiri sendiri / bukan embedded).
+ *  - embedded: true = hanya isi (dibungkus SubscriptionList); false = dengan kartu & tombol tutup sendiri.
+ * State: tidak ada (semua state ada di SubscriptionList).
+ * Alur:
+ *  1. Untuk setiap paket, tentukan apakah paket itu Pro dan apakah sedang dipakai user (isCurrent).
+ *  2. Klik kartu → pilih paket itu (kecuali paket yang sedang dipakai).
+ *  3. Klik "Upgrade Sekarang" pada paket Pro → pilih "pro" dan lanjut ke langkah "summary".
+ */
 export default function SubscriptionSelect({
   plans,
   selected,
@@ -9,6 +29,15 @@ export default function SubscriptionSelect({
   onClose,
   embedded = false,
 }) {
+  /**
+   * Content — isi tampilan (judul + kartu paket), dipisah agar bisa dipakai di mode embedded maupun berdiri sendiri.
+   * Dipakai oleh: bagian return di bawah (<Content />).
+   * Alur:
+   *  1. Tampilkan judul "Pilih Paket".
+   *  2. Ulangi (map) setiap paket menjadi satu kartu dengan daftar fitur dan tombol.
+   * Catatan: karena Content dibuat di DALAM komponen, React menganggapnya komponen baru di setiap render
+   *   sehingga isinya dibuat ulang dari nol. Di sini aman karena tidak ada input yang diketik.
+   */
   const Content = () => (
     <>
       {/* Header */}
@@ -23,6 +52,7 @@ export default function SubscriptionSelect({
           const isActive = selected === plan.id;
           const isPro = plan.id === "pro";
 
+          // isCurrent = paket ini adalah paket yang sedang dipakai user (FREE ↔ basic, PRO ↔ pro).
           const isCurrent =
             (user?.tier === "FREE" && plan.id === "basic") ||
             (user?.tier === "PRO" && plan.id === "pro");
@@ -84,6 +114,7 @@ export default function SubscriptionSelect({
                 ))}
               </div>
 
+              {/* stopPropagation di tombol ini mencegah klik ikut memicu onClick milik kartu di luarnya. Hanya paket Pro yang bisa lanjut ke langkah 2. */}
               <button
                 onClick={(e) => {
                   e.stopPropagation();

@@ -1,3 +1,7 @@
+// AdminChart.jsx — grafik area "Tren Pencarian Hukum" di dashboard admin (pakai pustaka Recharts).
+// Admin bisa memilih rentang waktu (7 hari, 30 hari, 3 bulan, 1 tahun).
+// Catatan: file ini tidak punya "use client" sendiri, tetapi tetap berjalan di browser karena
+// di-import oleh halaman admin yang sudah "use client".
 import { useState, useMemo } from "react";
 import { useTheme } from "@/components/shared/ThemeProvider";
 import {
@@ -10,6 +14,7 @@ import {
   ResponsiveContainer
 } from "recharts";
 
+// Pilihan tombol filter rentang waktu: label yang tampil + jumlah hari ke belakang.
 const FILTERS = [
   { label: "7 Hari", days: 7 },
   { label: "30 Hari", days: 30 },
@@ -17,6 +22,14 @@ const FILTERS = [
   { label: "1 Tahun", days: 365 },
 ];
 
+/**
+ * [formatDateLabel] — Membuat label sumbu X dari tanggal, menyesuaikan rentang filter.
+ * Dipakai oleh: chartData (useMemo) di AdminChart.
+ * Alur:
+ *  1. Rentang ≤ 90 hari → format "15 Des".
+ *  2. Rentang lebih panjang → format "Des 26" (bulan + 2 digit tahun).
+ * Catatan: cabang ≤30 dan ≤90 menghasilkan format yang sama (sisa kode, tidak berbahaya).
+ */
 function formatDateLabel(dateStr, days) {
   const d = new Date(dateStr);
   if (days <= 30) {
@@ -28,12 +41,29 @@ function formatDateLabel(dateStr, days) {
   return d.toLocaleDateString("id-ID", { month: "short", year: "2-digit" });
 }
 
+/**
+ * [AdminChart] — Kartu grafik area jumlah pencarian per tanggal dengan tombol filter rentang.
+ * Dipakai oleh: app/admin/(dashboardAdmin)/page.js (URL "/admin").
+ * Props:
+ *  - dataTren: array { date: "YYYY-MM-DD", searches: angka } dari /api/admin/dashboard/stats
+ *    (field searchTrends). Default [].
+ * State:
+ *  - filterDays: rentang hari yang dipilih (default 30).
+ * Alur:
+ *  1. Ambil tema (gelap/terang) dari ThemeProvider untuk memilih warna grid dan teks.
+ *  2. Hitung chartData (lihat useMemo di bawah) sesuai filterDays.
+ *  3. Jika ada data → gambar AreaChart; jika tidak → tampilkan "Data tren belum tersedia".
+ */
 export default function AdminChart({ dataTren = [] }) {
   const [filterDays, setFilterDays] = useState(30);
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
+  // useMemo = menyimpan hasil hitungan; hanya dihitung ulang bila dataTren atau filterDays berubah,
+  // jadi tidak diulang setiap kali komponen dirender.
   const chartData = useMemo(() => {
+    // cutoff = tanggal batas awal (hari ini dikurangi filterDays, jam 00:00).
+    // Data yang lebih lama dari cutoff dibuang.
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - filterDays);
     cutoff.setHours(0, 0, 0, 0);
@@ -41,6 +71,7 @@ export default function AdminChart({ dataTren = [] }) {
     const filtered = dataTren.filter(d => new Date(d.date) >= cutoff);
 
     if (filtered.length === 0) return [];
+    // Grafik area butuh minimal 2 titik agar terlihat; bila hanya 1 data, tambahkan titik nol palsu di depan.
     if (filtered.length === 1) {
       return [
         { date: filtered[0].date, searches: 0, label: "" },
@@ -50,6 +81,7 @@ export default function AdminChart({ dataTren = [] }) {
 
     // For 1 year, group by month to reduce noise
     if (filterDays === 365) {
+      // monthMap = objek { "2026-12": total, ... } untuk menjumlahkan pencarian per bulan.
       const monthMap = {};
       filtered.forEach(d => {
         const key = d.date.slice(0, 7); // YYYY-MM

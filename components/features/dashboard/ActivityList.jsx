@@ -2,21 +2,50 @@
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
+// File ini berisi ActivityList: kartu "Isu Terkini" di dashboard pengguna (daftar berita/isu hukum).
+// Klik satu isu → muncul modal layar penuh berisi detail isu, tautan sumber, dan tombol bagikan.
+// Data isu dikelola admin (lihat components/admin/dashboard/AdminActivityList.jsx).
 
+/**
+ * ActivityList — daftar isu hukum terkini + modal detail isu.
+ * Dipakai oleh: app/(dashboard)/dashboard/page.js (issues = dashboardData.isu_terkini dari GET /api/dashboard).
+ * Props:
+ *  - issues: array isu; tiap item punya id, title, description (atau desc), publishDate, newsLink, location (opsional).
+ * State:
+ *  - selectedIssue: isu yang sedang dibuka di modal (null = modal tertutup).
+ *  - mounted: true setelah komponen tampil di browser (syarat aman memakai createPortal/document).
+ *  - copyFeedback: true selama 2 detik setelah link berhasil disalin (tombol berubah jadi "Tersalin!").
+ * Alur:
+ *  1. Tampilkan daftar isu dengan nomor urut, waktu relatif, dan cuplikan deskripsi.
+ *  2. Klik isu → selectedIssue terisi → modal muncul (scroll halaman dikunci, Escape untuk menutup).
+ *  3. Di modal: baca isi, buka artikel asli, salin link, atau tutup.
+ * Catatan: label "Hukum & Politik", "Tervalidasi", dan "© 2024" di modal adalah teks tetap (hardcode), bukan dari data.
+ */
 export default function ActivityList({ issues = [] }) {
   const [selectedIssue, setSelectedIssue] = useState(null);
   const [mounted, setMounted] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
 
+  // Tandai bahwa komponen sudah tampil di browser. document.body baru tersedia di browser,
+  // jadi modal (createPortal) baru dirender setelah mounted = true.
   useEffect(() => {
     setMounted(true);
     return () => setMounted(false);
   }, []);
 
   // Lock body scroll and handle ESC key
+  // Dependensi [selectedIssue]: jalan setiap modal dibuka/ditutup.
+  // Saat modal terbuka: kunci scroll halaman di belakang & dengarkan tombol Escape.
+  // Cleanup (saat modal ditutup): kembalikan scroll & lepas pendengar keyboard.
   useEffect(() => {
     if (selectedIssue) {
       document.body.style.overflow = "hidden";
+      /**
+       * handleEsc — menutup modal detail saat tombol Escape ditekan.
+       * Dipakai oleh: pendengar event "keydown" di window (efek ini).
+       * Alur:
+       *  1. Jika e.key === "Escape" → selectedIssue = null (modal tertutup).
+       */
       const handleEsc = (e) => {
         if (e.key === "Escape") setSelectedIssue(null);
       };
@@ -28,6 +57,14 @@ export default function ActivityList({ issues = [] }) {
     }
   }, [selectedIssue]);
 
+  /**
+   * getRelativeTime — mengubah tanggal menjadi teks relatif, mis. "5 menit lalu", "Kemarin".
+   * Dipakai oleh: label waktu di tiap item daftar dan kolom "Waktu Update" di modal.
+   * Alur:
+   *  1. Hitung selisih waktu sekarang dan tanggal isu (dalam milidetik), lalu ubah ke menit/jam/hari.
+   *  2. < 60 menit → "X menit lalu"; < 24 jam → "X jam lalu"; 1 hari → "Kemarin"; < 7 hari → "X hari lalu".
+   *  3. Lebih lama → tanggal pendek, mis. "15 Des".
+   */
   const getRelativeTime = (dateString) => {
     const now = new Date();
     const past = new Date(dateString);
@@ -44,17 +81,39 @@ export default function ActivityList({ issues = [] }) {
     return past.toLocaleDateString("id-ID", { day: 'numeric', month: 'short' });
   };
 
+  /**
+   * getExcerpt — memotong teks menjadi maksimal `length` karakter (default 80) + "...".
+   * Dipakai oleh: cuplikan deskripsi di tiap item daftar.
+   * Alur:
+   *  1. Teks kosong → "".
+   *  2. Lebih panjang dari batas → potong dan tambahkan "..."; jika tidak, kembalikan apa adanya.
+   */
   const getExcerpt = (text, length = 80) => {
     if (!text) return "";
     return text.length > length ? text.substring(0, length) + "..." : text;
   };
 
   // Helper to clean description from raw URLs (simple regex)
+  /**
+   * cleanDescription — membuang semua alamat URL (http/https) dari teks deskripsi.
+   * Dipakai oleh: cuplikan di daftar dan isi artikel di modal.
+   * Alur:
+   *  1. Ganti setiap pola "http(s)://..." sampai spasi berikutnya dengan teks kosong.
+   *  2. Rapikan spasi di awal/akhir (trim).
+   */
   const cleanDescription = (text) => {
     if (!text) return "";
     return text.replace(/https?:\/\/[^\s]+/g, '').trim();
   };
 
+  /**
+   * handleShare — menyalin link berita ke clipboard (papan klip) pengguna.
+   * Dipakai oleh: tombol "Bagikan Isu" di modal.
+   * Alur:
+   *  1. Jika link kosong → berhenti.
+   *  2. Salin dengan navigator.clipboard.writeText (API bawaan browser).
+   *  3. Tampilkan "Tersalin!" selama 2 detik (setTimeout lalu copyFeedback = false).
+   */
   const handleShare = async (link) => {
     if (!link) return;
     try {
@@ -66,6 +125,14 @@ export default function ActivityList({ issues = [] }) {
     }
   };
 
+  /**
+   * formatDomain — mengambil nama situs dari URL, mis. "https://www.kompas.com/..." → "Kompas".
+   * Dipakai oleh: kotak "Sumber Referensi" di modal (nama situs + huruf pertamanya sebagai logo).
+   * Alur:
+   *  1. URL kosong → "Sumber Resmi".
+   *  2. Ambil hostname, buang "www.", ambil bagian sebelum titik pertama, kapitalkan huruf pertama.
+   *  3. Jika URL tidak valid (new URL melempar error) → "Sumber Resmi".
+   */
   const formatDomain = (url) => {
     if (!url) return "Sumber Resmi";
     try {
@@ -148,6 +215,7 @@ export default function ActivityList({ issues = [] }) {
       </div>
 
       {/* FULLSCREEN DETAIL MODAL (Rendered via Portal) */}
+      {/* Modal dirender ke document.body lewat createPortal. Klik latar = tutup; klik di dalam kotak dicegah "tembus" dengan e.stopPropagation(). */}
       {mounted && selectedIssue && createPortal(
         <div 
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/20 backdrop-blur-md animate-fadeIn p-4 md:p-8"

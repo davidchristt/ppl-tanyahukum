@@ -1,4 +1,7 @@
 "use client";
+// File ini berisi LoginForm: formulir masuk (login) memakai email + kata sandi
+// atau tombol "Sign in with Google". Setelah berhasil, data user disimpan di
+// localStorage dan komponen lain diberi tahu lewat event "auth-change".
 
 import { useState } from "react";
 import Link from "next/link";
@@ -6,13 +9,34 @@ import { useRouter } from "next/navigation";
 import { loginUser, loginWithGoogle } from "@/lib/client/auth";
 import { useGoogleSignIn } from "@/lib/client/useGoogleSignIn";
 
-export default function LoginForm({ 
-  onClose, 
-  onSwitchToRegister, 
+/**
+ * LoginForm — formulir untuk masuk ke akun TanyaHukum.
+ * Dipakai oleh: components/features/auth/AuthModal.jsx (saat mode === "login", dengan isModal={true}).
+ * Props:
+ *  - onClose: fungsi untuk menutup modal setelah login berhasil (opsional).
+ *  - onSwitchToRegister: dipanggil saat tombol "Daftar Sekarang" diklik (pindah ke formulir daftar).
+ *  - onSwitchToForgotPassword: dipanggil saat "Lupa Kata Sandi?" diklik; jika tidak ada, pindah ke halaman /reset-password.
+ *  - onLoginSuccess: dipanggil dengan data user setelah login sukses (khusus user biasa, bukan ADMIN).
+ *  - isModal: true = hanya isi formulir (dibungkus modal); false = dibungkus latar satu layar penuh.
+ * State:
+ *  - showPassword: true = kata sandi terlihat sebagai teks biasa.
+ *  - email, password: isi kolom input yang diketik pengguna.
+ *  - loading: true selama menunggu balasan server (tombol dinonaktifkan dan muncul spinner).
+ *  - error: pesan kesalahan yang ditampilkan di bawah kolom kata sandi ("" = tidak ada error).
+ * Alur:
+ *  1. Pengguna mengisi email & kata sandi lalu klik "Masuk" → handleLogin.
+ *  2. Atau klik tombol Google → Google memanggil handleGoogleCallback.
+ *  3. Bila sukses, user disimpan ke localStorage; ADMIN diarahkan ke /admin, user biasa modalnya ditutup.
+ *  4. Event "auth-change" dikirim agar Header/Sidebar/AppShell membaca ulang data user.
+ */
+export default function LoginForm({
+  onClose,
+  onSwitchToRegister,
   onSwitchToForgotPassword,
-  onLoginSuccess, 
-  isModal = false 
+  onLoginSuccess,
+  isModal = false
 }){
+  // useRouter = alat dari Next.js untuk pindah halaman lewat kode (router.push("/alamat")).
   const router = useRouter();
 
   const [showPassword, setShowPassword] = useState(false);
@@ -22,16 +46,38 @@ export default function LoginForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  /**
+   * togglePassword — menampilkan / menyembunyikan isi kolom kata sandi.
+   * Dipakai oleh: tombol ikon mata di samping kolom kata sandi.
+   * Alur:
+   *  1. Balik nilai showPassword (true jadi false, false jadi true).
+   */
   const togglePassword = () => {
     setShowPassword(!showPassword);
   };
 
+  /**
+   * handleGoogleCallback — memproses hasil login Google dan meneruskannya ke server kita.
+   * Dipakai oleh: hook useGoogleSignIn (lib/client/useGoogleSignIn.js), yang memanggilnya
+   *   setelah pengguna memilih akun di tombol Google.
+   * API: loginWithGoogle → POST /api/auth/google, body { credentialToken },
+   *   balasan { message, user: { id, email, tier, promptLimit, authProvider, role, name, avatarUrl } }.
+   *   Server juga memasang cookie "token" (HttpOnly) sebagai tanda sudah login.
+   * Alur:
+   *  1. Kirim token dari Google (response.credential) ke server.
+   *  2. Susun objek user yang ringkas lalu simpan ke localStorage dengan kunci "user".
+   *  3. ADMIN → pindah ke /admin. User biasa → panggil onLoginSuccess, tutup modal, lalu pindah ke /chatbot.
+   *  4. Kirim event "auth-change" ke seluruh jendela.
+   *  5. Jika gagal, tampilkan pesan error.
+   * Catatan: berbeda dengan handleLogin, login Google SELALU mengarahkan user biasa ke /chatbot.
+   */
   const handleGoogleCallback = async (response) => {
     try {
       const data = await loginWithGoogle({
         credentialToken: response.credential,
       });
 
+      // Server bisa mengirim nama sebagai `name` atau `nama`; ambil yang ada, kalau tidak ada pakai "".
       const userToSave = {
         id: data.user.id,
         email: data.user.email,
@@ -42,10 +88,13 @@ export default function LoginForm({
         avatarUrl: data.user.avatarUrl || "",         
       };
 
+      // localStorage = penyimpanan kecil di browser yang tetap ada walau halaman di-refresh.
+      // Isinya harus teks, jadi objek diubah dulu dengan JSON.stringify.
       localStorage.setItem("user", JSON.stringify(userToSave));
 
+      // Admin punya halaman sendiri, jadi langsung dipindahkan ke /admin.
       if (data.user.role === "ADMIN") {
-        router.push("/admin"); 
+        router.push("/admin");
       } else {
         if (onLoginSuccess) {
           onLoginSuccess(userToSave);
@@ -55,16 +104,36 @@ export default function LoginForm({
         // Selalu arahkan user ke chatbot setelah login berhasil
         router.push("/chatbot");
       }
-      
+
+      // Kirim "pengumuman" ke seluruh aplikasi bahwa status login berubah.
+      // Komponen lain (mis. Header, Sidebar, AppShell) mendengarkan event ini lalu membaca ulang localStorage.
       window.dispatchEvent(new Event("auth-change"));
     } catch (err) {
       setError(err.message);
     }
   };
 
+  // Hook ini memuat skrip Google lalu menggambar tombol Google di <div id="google-btn"> (lihat JSX di bawah).
+  // Saat pengguna memilih akun Google, handleGoogleCallback dipanggil.
   useGoogleSignIn({ onCredential: handleGoogleCallback });
 
+  /**
+   * handleLogin — login memakai email dan kata sandi.
+   * Dipakai oleh: tombol "Masuk" (onClick).
+   * API: loginUser → POST /api/auth/login, body { email, password },
+   *   balasan { message, user: { id, email, tier, promptLimit, role, name, avatarUrl } } + cookie "token" (HttpOnly).
+   *   Jika gagal, server membalas { error } dan loginUser melempar Error berisi pesan itu.
+   * Alur:
+   *  1. Cek kolom wajib; jika kosong tampilkan error dan berhenti.
+   *  2. Nyalakan loading dan hapus error lama.
+   *  3. Kirim permintaan login ke server.
+   *  4. Simpan user ke localStorage; ADMIN → /admin, user biasa → onLoginSuccess + tutup modal.
+   *  5. Kirim event "auth-change".
+   *  6. Apa pun hasilnya, matikan loading (blok finally).
+   * Catatan: user biasa tetap di halaman yang sama (tidak dipindah ke /chatbot seperti login Google).
+   */
   const handleLogin = async () => {
+    // Hentikan lebih awal (return) jika email atau kata sandi belum diisi.
     if (!email || !password) {
       setError("Email dan kata sandi wajib diisi");
       return;
@@ -102,10 +171,18 @@ export default function LoginForm({
     } catch (err) {
       setError(err.message || "Gagal masuk. Silakan cek kembali email dan kata sandi Anda.");
     } finally {
+      // finally selalu dijalankan, baik login berhasil maupun gagal.
       setLoading(false);
     }
   };
 
+  /**
+   * handleForgotPasswordClick — membuka alur "lupa kata sandi".
+   * Dipakai oleh: tombol "Lupa Kata Sandi?".
+   * Alur:
+   *  1. Jika induk memberi onSwitchToForgotPassword (di dalam AuthModal), ganti ke formulir lupa sandi.
+   *  2. Jika tidak, pindah ke halaman /reset-password.
+   */
   const handleForgotPasswordClick = () => {
     if (onSwitchToForgotPassword) {
       onSwitchToForgotPassword();
@@ -114,6 +191,8 @@ export default function LoginForm({
     }
   };
 
+  // formContent = isi formulir yang disimpan di variabel, supaya bisa dipakai di dua bentuk tampilan
+  // (di dalam modal atau satu halaman penuh) tanpa menulis JSX dua kali.
   const formContent = (
     <>
       <div className="mb-8">
@@ -214,6 +293,7 @@ export default function LoginForm({
         </div>
 
         {/* Google */}
+        {/* Div kosong ini diisi otomatis oleh skrip Google (lewat useGoogleSignIn) dengan tombol "Sign in with Google". */}
         <div className="w-full flex justify-center py-1">
           <div id="google-btn"></div>
         </div>
@@ -233,6 +313,7 @@ export default function LoginForm({
     </>
   );
 
+  // Bukan modal → bungkus formulir dengan latar satu layar penuh. Modal → kembalikan isinya saja.
   if (!isModal) {
     return (
       <div className="min-h-screen bg-[#e6eef8] dark:bg-[#0b1120] flex items-center justify-center p-4 transition-colors duration-500">

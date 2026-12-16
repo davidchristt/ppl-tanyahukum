@@ -1,5 +1,13 @@
 "use client";
+// AdminPopularDocs.jsx — kartu "Dokumen Terpopuler" di dashboard admin.
+// Menampilkan peringkat dokumen berdasarkan jumlah dilihat (views) dengan bar persentase.
 
+/**
+ * [formatBytes] — Mengubah ukuran byte menjadi teks "B", "KB", atau "MB".
+ * Dipakai oleh: AdminPopularDocs (file ini) untuk label ukuran dokumen.
+ * Catatan: berbeda dengan versi di halaman admin, di sini nilai kosong ditampilkan "—"
+ *  dan tidak ada satuan GB.
+ */
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -7,7 +15,20 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * [AdminPopularDocs] — Daftar dokumen paling sering dilihat, lengkap dengan bar perbandingan.
+ * Dipakai oleh: app/admin/(dashboardAdmin)/page.js (URL "/admin").
+ * Props:
+ *  - dataDocs: array dokumen { id, name, views, category, size, ... } dari /api/admin/dashboard/stats
+ *    (field popularDocs). Default [] agar aman bila data belum ada.
+ *  - onItemClick: fungsi opsional yang dipanggil dengan dokumen yang diklik (membuka popup detail).
+ * Alur:
+ *  1. Cari jumlah views terbesar (maxViews) sebagai patokan 100%.
+ *  2. Untuk tiap dokumen, hitung persentase views terhadap maxViews → lebar bar biru.
+ *  3. Jika daftar kosong, tampilkan "Data belum tersedia".
+ */
 export default function AdminPopularDocs({ dataDocs = [], onItemClick }) {
+  // Math.max(...array) = nilai terbesar di array; "..." membuka isi array jadi argumen terpisah.
   const maxViews = dataDocs.length > 0 ? Math.max(...dataDocs.map(d => d.views)) : 1;
 
   return (

@@ -1,9 +1,24 @@
+// =====================================================================
+// Endpoint: /api/profile/upload
+// Method  : POST (unggah foto profil / avatar)
+// Ringkasan: menerima file gambar, memeriksanya, menyimpannya ke Supabase Storage
+//            (bucket "avatars"), lalu menyimpan URL-nya ke kolom avatarUrl milik user.
+// =====================================================================
 import { createAdminClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { verifyToken } from "@/lib/auth-server";
 
 // Cek signature biner JPEG / PNG / WEBP
+/**
+ * [helper] isAllowedImageBuffer — memastikan isi file benar-benar gambar JPEG/PNG/WEBP.
+ * Dipanggil oleh: POST di file ini.
+ * Input: buf (isi file dalam bentuk Buffer / deretan byte).
+ * Alur: setiap format gambar punya "tanda tangan" (magic bytes) di byte-byte awal file,
+ *   mis. JPEG diawali FF D8 FF dan PNG diawali 89 50 4E 47 ... Fungsi ini mencocokkannya.
+ * Balasan: true bila cocok dengan salah satu format, false bila tidak.
+ * Keamanan: nama file & tipe MIME bisa dipalsukan pengirim, tapi isi byte lebih sulit dipalsukan.
+ */
 function isAllowedImageBuffer(buf) {
   if (!buf || buf.length < 12) return false;
   const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
@@ -12,9 +27,29 @@ function isAllowedImageBuffer(buf) {
   return isJpeg || isPng || isWebp;
 }
 
+// Pengaturan Next.js: route ini selalu dijalankan ulang di setiap request (tidak di-cache)
 export const dynamic = 'force-dynamic';
 export const revalidate = 0; // Tambahkan ini!
 
+/**
+ * [POST /api/profile/upload] — mengunggah foto profil user yang login.
+ * Dipanggil oleh: lib/client/profile.js → uploadAvatar() (dipakai
+ *   components/features/profile/ProfileCard.jsx dan components/admin/profile/AdminProfileCard.jsx).
+ * Input: multipart/form-data dengan field "file" (gambar jpg/jpeg/png/webp, maks. 2MB).
+ * Alur:
+ *  1. Ambil cookie "token" → 401 bila tidak ada; verifyToken memeriksa keasliannya.
+ *  2. Buat Supabase admin client (pakai kunci admin agar boleh menulis ke Storage).
+ *  3. Validasi file: ada, ukuran ≤ 2MB, ekstensi diizinkan, tipe MIME diizinkan → 400 bila gagal.
+ *  4. Ubah file jadi Buffer lalu cek magic bytes (isAllowedImageBuffer) → 400 bila bukan gambar asli.
+ *  5. Upload ke bucket "avatars" dengan nama file = <userId>.<ekstensi> (upsert: timpa foto lama).
+ *  6. Ambil URL publik foto, tambah "?t=<waktu>" agar browser tidak menampilkan foto lama dari cache.
+ *  7. Simpan URL tersebut ke kolom avatarUrl di tabel User.
+ * Balasan: 200 { message: "Upload berhasil", url, user: { id, name, email, avatarUrl, tier } };
+ *   400 { error } file tidak valid; 401 { error } sesi habis / token tidak valid;
+ *   500 { error } gagal upload atau error server lain.
+ * Keamanan: wajib login; nama file dibuat dari userId (user tidak bisa menimpa foto orang lain);
+ *   validasi ukuran, ekstensi, MIME, dan magic bytes.
+ */
 export async function POST(request) {
   try {
     const token = request.cookies.get("token")?.value;
@@ -49,6 +84,7 @@ export async function POST(request) {
     }
 
     // 1. Deklarasi dulu
+    // Ambil ekstensi dari nama file, mis. "foto.PNG" → "png"
     const fileExt = file.name.split(".").pop()?.toLowerCase();
 
     // 2. Baru validasi
@@ -78,6 +114,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "Format file tidak didukung." }, { status: 400 });
     }
 
+    // Upload ke Supabase Storage, bucket "avatars". upsert: true = timpa bila file dengan nama sama sudah ada
     const { error: uploadError } = await supabase.storage
       .from("avatars")
       .upload(filePath, buffer, {
@@ -128,6 +165,7 @@ export async function POST(request) {
     console.error("Upload Route Error:", err);
 
     // Distinguish between auth errors and other server errors
+    // verifyToken melempar Error("Invalid token") bila token palsu/kedaluwarsa → balas 401, bukan 500
     if (err.message === "Invalid token" || err.message === "Unauthorized") {
       return NextResponse.json(
         { error: "Sesi Anda telah berakhir, silakan masuk kembali." },

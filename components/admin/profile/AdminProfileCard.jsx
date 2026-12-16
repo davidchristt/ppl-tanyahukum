@@ -1,15 +1,41 @@
 "use client";
+// AdminProfileCard.jsx — kartu "Foto Profil" admin di tab Profile popup pengaturan.
+// Admin bisa memilih foto → memotong (crop) → mengunggah, atau menghapus foto profil.
 
 import { useState } from "react";
 import { uploadAvatar } from "@/lib/client/profile";
 import ImageCropperModal from "@/components/shared/ImageCropperModal";
 import ConfirmDeleteModal from "@/components/shared/ConfirmDeleteModal";
 
+/**
+ * [AdminProfileCard] — Menampilkan foto profil admin + tombol ganti (ikon kamera) dan "Hapus Foto".
+ * Dipakai oleh: AdminProfileModal.jsx (tab "profile").
+ * Props:
+ *  - userData: data admin { id, avatarUrl, ... }.
+ *  - updateLocalUser: fungsi dari AppShell untuk memperbarui data user di state + localStorage.
+ * State:
+ *  - uploading: true selama proses unggah/hapus foto (bingkai foto berkedip, tombol nonaktif).
+ *  - cropImageUrl: gambar yang dipilih (format data URL) untuk dipotong; null = popup crop tertutup.
+ *  - showDeleteModal: true = popup konfirmasi hapus foto tampil.
+ * Alur:
+ *  1. Pilih file → handleFileSelect (cek ukuran & format) → popup ImageCropperModal.
+ *  2. Selesai crop → handleCropComplete → unggah ke server → perbarui avatarUrl lokal.
+ *  3. "Hapus Foto" → ConfirmDeleteModal → handleDeleteAvatar.
+ */
 export default function AdminProfileCard({ userData, updateLocalUser }) {
   const [uploading, setUploading] = useState(false);
   const [cropImageUrl, setCropImageUrl] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
+  /**
+   * [handleFileSelect] — Memeriksa file gambar yang dipilih lalu membuka popup crop.
+   * Dipakai oleh: <input type="file"> (onChange) di kartu ini.
+   * Alur:
+   *  1. Ambil file pertama; jika batal memilih → berhenti.
+   *  2. Tolak jika > 2 MB atau bukan JPG/PNG/WebP (pakai alert).
+   *  3. FileReader membaca file menjadi data URL (teks base64) → simpan ke cropImageUrl.
+   *  4. Kosongkan nilai input agar file yang sama bisa dipilih lagi nanti.
+   */
   const handleFileSelect = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -27,12 +53,24 @@ export default function AdminProfileCard({ userData, updateLocalUser }) {
       return;
     }
 
+    // FileReader bekerja asinkron: onloadend dipanggil nanti setelah file selesai dibaca.
     const reader = new FileReader();
     reader.onloadend = () => { setCropImageUrl(reader.result); };
     reader.readAsDataURL(file);
     e.target.value = "";
   };
 
+  /**
+   * [handleCropComplete] — Mengunggah hasil crop sebagai foto profil baru.
+   * Dipakai oleh: ImageCropperModal (prop onCropComplete).
+   * Alur:
+   *  1. Tutup popup crop, nyalakan uploading.
+   *  2. Bungkus Blob hasil crop menjadi File "avatar.jpg".
+   *  3. uploadAvatar(file) (lib/client/profile.js) → POST /api/profile/upload dengan body FormData
+   *     berisi field "file". Balasan: { message, url, user: { id, name, email, avatarUrl, tier } }.
+   *  4. Jika ada res.user → updateLocalUser({ avatarUrl }) supaya foto baru langsung tampil.
+   *  5. finally: matikan uploading.
+   */
   const handleCropComplete = async (croppedBlob) => {
     setCropImageUrl(null);
     setUploading(true);
@@ -53,6 +91,15 @@ export default function AdminProfileCard({ userData, updateLocalUser }) {
     }
   };
 
+  /**
+   * [handleDeleteAvatar] — Menghapus foto profil admin (diganti avatar bawaan).
+   * Dipakai oleh: ConfirmDeleteModal (prop onConfirm) di kartu ini.
+   * Alur:
+   *  1. PATCH /api/admin/users/{userData.id} dengan body { avatarUrl: null }.
+   *  2. Balasan sukses (200): objek user yang sudah diperbarui.
+   *  3. Jika ok → updateLocalUser({ avatarUrl: null }); jika tidak → alert gagal.
+   *  4. finally: matikan uploading dan tutup popup konfirmasi.
+   */
   const handleDeleteAvatar = async () => {
     setUploading(true);
     try {

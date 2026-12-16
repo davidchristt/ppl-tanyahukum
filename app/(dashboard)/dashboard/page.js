@@ -1,4 +1,8 @@
 "use client";
+// app/(dashboard)/dashboard/page.js — halaman "Dashboard Statistik" untuk pengguna (URL "/dashboard").
+// "(dashboard)" adalah ROUTE GROUP: nama berkurung tidak ikut di URL.
+// Client Component ("use client") karena memakai state, effect, fetch dari browser, dan localStorage.
+// middleware.js mewajibkan login untuk URL ini; tamu dialihkan ke /chatbot.
 
 import { useState, useEffect } from "react";
 import Sidebar from "@/components/layout/Sidebar";
@@ -11,6 +15,20 @@ import PopularDocs from "@/components/features/dashboard/PopularDocs";
 import DashboardSection from "@/components/features/dashboard/DashboardSection";
 import AppShell from "@/components/layout/AppShell";
 
+/**
+ * [DashboardPage] — Menampilkan ringkasan statistik: kartu angka, dokumen populer, isu terkini, dan grafik tren.
+ * Dipakai oleh: URL "/dashboard" (dibuka otomatis oleh Next.js).
+ * State:
+ *  - isOpen: true = sidebar terbuka lebar, false = sidebar diciutkan.
+ *  - dashboardData: isi "data" dari GET /api/dashboard (null sebelum data datang).
+ *  - isLoading: true selama data dashboard masih diambil (menampilkan spinner).
+ *  - currentTime: waktu sekarang untuk teks "Waktu Server", diperbarui tiap 1 menit.
+ *  - user: data user dari localStorage (disimpan, tapi saat ini tidak ditampilkan di JSX).
+ * Alur:
+ *  1. Saat halaman muncul: ambil statistik dari /api/dashboard, baca user, dan pasang timer jam.
+ *  2. Selama isLoading true → tampilkan spinner "Menyiapkan data analytics...".
+ *  3. Setelah selesai → tampilkan StatCard x3, PopularDocs, ActivityList, dan ChartPlaceholder.
+ */
 export default function DashboardPage() {
   const [isOpen, setIsOpen] = useState(true);
   const [dashboardData, setDashboardData] = useState(null);
@@ -18,7 +36,17 @@ export default function DashboardPage() {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [user, setUser] = useState(null);
 
+  // useEffect dengan [] = semua isi di bawah jalan SEKALI saat halaman pertama tampil.
   useEffect(() => {
+    /**
+     * [fetchDashboardStats] — Mengambil data statistik dashboard dari server.
+     * Dipakai oleh: useEffect di atas (dipanggil sekali).
+     * Alur:
+     *  1. GET /api/dashboard (tanpa body).
+     *  2. Balasan berbentuk { success: true, data: { summary, dokumen_terpopuler, isu_terkini, tren_pencarian } }.
+     *  3. Jika success, simpan "data" ke state dashboardData.
+     *  4. Apa pun hasilnya (berhasil/gagal), isLoading dimatikan di blok finally.
+     */
     const fetchDashboardStats = async () => {
       try {
         const res = await fetch("/api/dashboard");
@@ -36,6 +64,10 @@ export default function DashboardPage() {
     fetchDashboardStats();
 
     // Load User
+    /**
+     * [loadUser] — Membaca "user" dari localStorage ke state user.
+     * Dipakai oleh: effect ini (sekali di awal) dan setiap event window "auth-change".
+     */
     const loadUser = () => {
       const stored = localStorage.getItem("user");
       if (stored) setUser(JSON.parse(stored));
@@ -44,13 +76,19 @@ export default function DashboardPage() {
     window.addEventListener("auth-change", loadUser);
 
     // Update time for real-time indicator
+    // setInterval = jalankan fungsi berulang; 60000 ms = setiap 1 menit jam diperbarui.
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
+    // Cleanup saat halaman ditinggalkan: hentikan timer & lepas listener agar tidak bocor memori.
     return () => {
       clearInterval(timer);
       window.removeEventListener("auth-change", loadUser);
     };
   }, []);
 
+  /**
+   * [formatDate] — Mengubah objek Date menjadi teks tanggal Indonesia, misal "15 Desember 2026".
+   * Dipakai oleh: teks "Waktu Server" di JSX halaman ini.
+   */
   const formatDate = (date) => {
     return date.toLocaleDateString("id-ID", {
       day: "numeric",
@@ -113,6 +151,7 @@ export default function DashboardPage() {
           ) : (
             <>
               {/* STAT CARDS SECTION */}
+              {/* "?." (optional chaining) mencegah error bila data belum ada; "|| 0" = tampilkan 0 sebagai cadangan. */}
               <DashboardSection delay={300}>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <StatCard

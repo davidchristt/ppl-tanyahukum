@@ -2,10 +2,40 @@
 
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+// File ini berisi DocumentDetailModal: pop-up detail satu dokumen hukum
+// (kategori, judul, ringkasan, ID, jumlah dilihat) dengan tombol "Baca Sekarang" dan "Unduh".
 
+/**
+ * DocumentDetailModal — pop-up detail dokumen regulasi.
+ * Dipakai oleh: components/features/data/DataList.jsx dan components/features/dashboard/PopularDocs.jsx.
+ * Props:
+ *  - isOpen: true = modal tampil.
+ *  - onClose: fungsi untuk menutup modal (tombol X, klik latar, atau Escape).
+ *  - document: objek dokumen (id, title, description, category, viewCount, fileUrl, fileName).
+ *    Ditulis "document: doc" agar di dalam fungsi namanya "doc", sehingga tidak menutupi
+ *    variabel bawaan browser "document" (yang tetap dipakai untuk document.body).
+ *  - onIncrementView: fungsi (idDokumen, aksi) untuk menambah hitungan dilihat (opsional).
+ * State: tidak ada.
+ * Alur:
+ *  1. Saat terbuka: dengarkan tombol Escape dan kunci scroll halaman.
+ *  2. Jika tertutup atau dokumen kosong → tidak merender apa-apa.
+ *  3. Render modal lewat createPortal ke document.body.
+ *  4. "Baca Sekarang" → catat aksi 'read' lalu buka fileUrl di tab baru.
+ *  5. Tombol unduh → catat aksi 'download', lalu unduh lewat
+ *     GET /api/regulations/download?url=<fileUrl>&name=<namaFile> (balasan: file PDF, atau JSON { error }).
+ * Catatan: label "Regulasi Tervalidasi" dan status "Berlaku" adalah teks tetap, bukan dari data.
+ */
 export default function DocumentDetailModal({ isOpen, onClose, document: doc, onIncrementView }) {
   // Handle ESC key
+  // Dependensi [isOpen, onClose]: pendengar dipasang ulang bila modal dibuka/ditutup atau fungsi onClose berganti.
+  // Cleanup melepas pendengar lama agar tidak menumpuk.
   useEffect(() => {
+    /**
+     * handleEsc — menutup modal saat tombol Escape ditekan.
+     * Dipakai oleh: pendengar event "keydown" di window (efek ini), hanya saat isOpen true.
+     * Alur:
+     *  1. Jika e.key === "Escape" → panggil onClose().
+     */
     const handleEsc = (e) => {
       if (e.key === "Escape") onClose();
     };
@@ -14,6 +44,8 @@ export default function DocumentDetailModal({ isOpen, onClose, document: doc, on
   }, [isOpen, onClose]);
 
   // Lock body scroll
+  // overflow "hidden" pada <body> = halaman di belakang modal tidak bisa di-scroll.
+  // Cleanup mengembalikan ke "auto" saat modal hilang.
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = "hidden";
@@ -25,8 +57,11 @@ export default function DocumentDetailModal({ isOpen, onClose, document: doc, on
     };
   }, [isOpen]);
 
+  // Penting: return null diletakkan SETELAH semua useEffect, karena aturan React mewajibkan
+  // hook dipanggil dengan urutan yang sama di setiap render.
   if (!isOpen || !doc) return null;
 
+  // Klik latar gelap = tutup; klik di dalam kotak putih tidak menutup karena e.stopPropagation().
   return createPortal(
     <div 
       className="fixed inset-0 z-[12000] flex items-center justify-center bg-slate-900/20 backdrop-blur-md animate-in fade-in duration-300 p-4"
@@ -97,6 +132,8 @@ export default function DocumentDetailModal({ isOpen, onClose, document: doc, on
           </div>
 
           {/* Actions */}
+          {/* Tombol kiri: buka file di tab baru. Tombol kanan (ikon unduh): unduh PDF lewat proxy server, lalu "klik" tag <a download> buatan agar browser menyimpan file. */}
+          {/* onIncrementView?.(...) — tanda ?. berarti fungsi hanya dipanggil jika prop itu diberikan. */}
           <div className="flex items-center gap-4 pt-4">
             <button 
               onClick={() => {

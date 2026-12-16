@@ -1,4 +1,9 @@
 "use client";
+// AdminDataList.jsx — isi utama halaman admin "Pusat Data Hukum" (URL "/admin/data").
+// Pola CRUD List/Item/Modal: file ini = List (ambil data, cari, filter, paginasi, panggil API),
+// AdminDataItem = satu baris tabel, AdminDataModal = form tambah/edit, AdminDocDetailModal = detail.
+// API: /api/admin/regulations (GET, POST) dan /api/admin/regulations/{id} (PATCH, DELETE).
+// Berbeda dengan AdminUserList, pencarian & paginasi di sini dilakukan oleh SERVER (lewat query string).
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
@@ -6,6 +11,7 @@ import AdminDataItem from "./AdminDataItem";
 import AdminDataModal from "./AdminDataModal";
 import AdminDocDetailModal from "./AdminDocDetailModal";
 
+// Pilihan filter kategori. "Semua" = tanpa filter (tidak dikirim ke server).
 const CATEGORIES = [
   "Semua",
   "Administrasi Negara",
@@ -16,6 +22,28 @@ const CATEGORIES = [
   "Peraturan Presiden"
 ];
 
+/**
+ * [AdminDataList] — Tabel dokumen hukum dengan pencarian, filter kategori, paginasi, dan CRUD.
+ * Dipakai oleh: app/admin/data/page.js (URL "/admin/data").
+ * Props: tidak ada (data diambil sendiri dari API).
+ * State:
+ *  - data: dokumen di halaman yang sedang tampil (sudah diformat).
+ *  - isModalOpen: true = popup AdminDataModal terbuka.
+ *  - editingItem: dokumen yang sedang diedit; null = mode tambah.
+ *  - isLoading: true selama data diambil.
+ *  - itemToDelete: dokumen yang menunggu konfirmasi hapus (null = popup tertutup).
+ *  - viewingItem: dokumen yang sedang dilihat detailnya (null = popup tertutup).
+ *  - mounted: true setelah tampil di browser (syarat aman createPortal).
+ *  - searchQuery: teks yang sedang diketik di kotak cari.
+ *  - debouncedSearch: salinan searchQuery yang baru diperbarui 0,5 detik setelah admin berhenti mengetik.
+ *  - selectedCategory: kategori filter yang dipilih.
+ *  - currentPage: halaman tabel yang sedang dilihat.
+ *  - totalPages: jumlah halaman total menurut server (meta.totalPages).
+ * Alur:
+ *  1. Ketik di kotak cari → tunggu 500 ms (debounce) → debouncedSearch berubah → halaman kembali ke 1.
+ *  2. Setiap currentPage / debouncedSearch / selectedCategory berubah → fetchRegulations.
+ *  3. Tambah/Edit → AdminDataModal → handleSave. Hapus → konfirmasi → executeDelete. Klik baris → detail.
+ */
 export default function AdminDataList() {
   const [data, setData] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -31,11 +59,15 @@ export default function AdminDataList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
+  // Tandai sudah di browser (sekali saat muncul); cleanup mengembalikan ke false.
   useEffect(() => {
     setMounted(true);
     return () => setMounted(false);
   }, []);
 
+  // DEBOUNCE: setiap searchQuery berubah, pasang timer 500 ms. Jika admin mengetik lagi sebelum
+  // 500 ms, cleanup (clearTimeout) membatalkan timer lama. Hasilnya: request ke server hanya dikirim
+  // setelah admin berhenti mengetik, bukan setiap huruf.
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery);
@@ -43,10 +75,16 @@ export default function AdminDataList() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Kata kunci atau kategori berubah → kembali ke halaman 1 (hasil pencarian baru dimulai dari awal).
   useEffect(() => {
     setCurrentPage(1);
   }, [debouncedSearch, selectedCategory]);
 
+  /**
+   * [getAuthHeaders] — Membuat header JSON + Authorization "Bearer <id user>" untuk request admin.
+   * Dipakai oleh: fetchRegulations, executeDelete, handleSave (file ini).
+   * Catatan: izin admin sebenarnya dicek server lewat cookie "token" (credentials: 'include').
+   */
   const getAuthHeaders = () => {
     const userDataString = localStorage.getItem("user");
     let userId = "";
@@ -60,6 +98,16 @@ export default function AdminDataList() {
     };
   };
 
+  /**
+   * [fetchRegulations] — (READ) Mengambil satu halaman daftar dokumen dari server.
+   * Dipakai oleh: useEffect di bawahnya (saat halaman/cari/kategori berubah) dan handleSave.
+   * Alur:
+   *  1. Susun query string dengan URLSearchParams: page, search (bila ada), category (bila bukan "Semua").
+   *  2. GET /api/admin/regulations?page=..&search=..&category=.. (tanpa body). Server memakai 10 data per halaman.
+   *  3. Balasan: { data: [regulasi...], meta: { totalData, currentPage, dataPerPage, totalPages } }.
+   *  4. Ubah nama field ke versi tampilan (title → dokumen, description → deskripsi, kategori kosong → "Umum"),
+   *     simpan ke data, dan simpan totalPages.
+   */
   const fetchRegulations = async () => {
     setIsLoading(true);
     try {
@@ -100,10 +148,20 @@ export default function AdminDataList() {
     }
   };
 
+  // Ambil ulang data setiap halaman, kata kunci (versi debounce), atau kategori berubah.
+  // Juga jalan sekali saat komponen pertama kali muncul.
   useEffect(() => {
     fetchRegulations();
   }, [currentPage, debouncedSearch, selectedCategory]);
 
+  /**
+   * [executeDelete] — (DELETE) Menghapus dokumen setelah admin klik "Ya, Hapus".
+   * Dipakai oleh: tombol "Ya, Hapus" di popup konfirmasi (file ini).
+   * Alur:
+   *  1. Simpan salinan data lama, langsung buang dokumen dari tabel (optimistic update), tutup popup.
+   *  2. DELETE /api/admin/regulations/{id} (tanpa body). Balasan sukses: { message: "Dokumen berhasil dihapus" }.
+   *  3. Jika gagal → kembalikan data lama (rollback).
+   */
   const executeDelete = async () => {
     if (!itemToDelete) return;
     const id = itemToDelete.id;
@@ -123,11 +181,26 @@ export default function AdminDataList() {
     }
   };
 
+  /**
+   * [handleEdit] — Membuka AdminDataModal dalam mode edit untuk dokumen tertentu.
+   * Dipakai oleh: AdminDataItem (prop onEdit) dan AdminDocDetailModal (prop onEdit).
+   */
   const handleEdit = (item) => {
     setEditingItem(item);
     setIsModalOpen(true);
   };
 
+  /**
+   * [handleSave] — (CREATE / UPDATE) Menyimpan metadata dokumen ke database.
+   * Dipakai oleh: AdminDataModal (prop onSave), setelah file (jika baru) sudah diunggah oleh modal itu.
+   * Alur:
+   *  1. Tentukan fileUrl (dari hasil upload/data lama; cadangan: URL Supabase dari nama dokumen).
+   *  2. Susun body { title, description, fileUrl, category, fileSize, fileName }.
+   *  3. Ada editingItem → PATCH /api/admin/regulations/{id}; tidak ada → POST /api/admin/regulations.
+   *  4. Balasan sukses: objek regulasi (200 PATCH / 201 POST). Jika ok → muat ulang tabel.
+   *  5. Popup selalu ditutup di akhir (handleCloseModal), berhasil atau gagal.
+   * Catatan: bila server menolak (mis. 400), tidak ada pesan error yang ditampilkan ke admin.
+   */
   const handleSave = async (savedItem) => {
     // Gunakan fileUrl dari hasil upload (atau yang sudah ada), fallback ke dummy jika entah kenapa kosong
     const fileUrl = savedItem.fileUrl || `https://orueivtvfcdgfqpkqddw.supabase.co/storage/v1/object/public/legal-documents/${encodeURIComponent(savedItem.dokumen)}`;
@@ -156,6 +229,10 @@ export default function AdminDataList() {
     handleCloseModal();
   };
 
+  /**
+   * [handleCloseModal] — Menutup popup tambah/edit dan mengosongkan dokumen yang sedang diedit.
+   * Dipakai oleh: AdminDataModal (prop onClose) dan handleSave.
+   */
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setEditingItem(null);
@@ -286,12 +363,15 @@ export default function AdminDataList() {
         </div>
       )}
 
+      {/* Popup tambah/edit dokumen. */}
       {mounted && isModalOpen && createPortal(
         <AdminDataModal onClose={handleCloseModal} onSave={handleSave} initialData={editingItem} />,
         document.body
       )}
 
       {/* DOCUMENT DETAIL MODAL */}
+      {/* AdminDocDetailModal sudah memakai createPortal sendiri. Tombol Edit/Hapus di dalamnya
+          menutup detail dulu, lalu membuka form edit atau konfirmasi hapus untuk dokumen yang sama. */}
       {mounted && viewingItem && (
         <AdminDocDetailModal
           item={viewingItem}

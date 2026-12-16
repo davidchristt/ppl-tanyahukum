@@ -12,11 +12,33 @@ import {
 } from "recharts";
 import DocumentDetailModal from "../data/DocumentDetailModal";
 import { useRef } from "react";
+// File ini berisi PopularDocs: kartu "Dokumen Terpopuler" di dashboard pengguna.
+// Bisa ditampilkan sebagai daftar peringkat (dengan bar) atau grafik batang (recharts).
+// Klik dokumen → buka DocumentDetailModal dan tambah hitungan "dilihat" (view) di server.
 
+/**
+ * PopularDocs — daftar/grafik dokumen hukum yang paling sering dilihat.
+ * Dipakai oleh: app/(dashboard)/dashboard/page.js (docs = dashboardData.dokumen_terpopuler dari GET /api/dashboard).
+ * Props:
+ *  - docs: array dokumen; tiap item minimal punya id, name (judul), views (jumlah dilihat), category.
+ * State:
+ *  - view: mode tampilan, "list" (daftar) atau "chart" (grafik batang).
+ *  - timeRange: tombol rentang waktu yang dipilih ("7d", "30d", "3m", "1y").
+ *  - selectedDoc: dokumen yang sedang dibuka di modal detail (null = modal tertutup).
+ * Alur:
+ *  1. Hitung views tertinggi (untuk lebar bar) dan data grafik (5 teratas).
+ *  2. Tampilkan daftar 10 teratas atau grafik 5 teratas.
+ *  3. Klik dokumen → set selectedDoc (modal terbuka) dan panggil handleIncrementView.
+ * Catatan: timeRange saat ini HANYA mengubah tombol yang tampak aktif; data docs tidak disaring
+ *   berdasarkan rentang waktu (filternya belum diimplementasikan).
+ */
 export default function PopularDocs({ docs = [] }) {
   const [view, setView] = useState("list"); // "list" | "chart"
   const [timeRange, setTimeRange] = useState("7d");
   const [selectedDoc, setSelectedDoc] = useState(null);
+  // useRef menyimpan Set (kumpulan unik) dokumen yang sudah dihitung "dilihat".
+  // Isi ref bertahan antar-render tanpa memicu render ulang, sehingga satu dokumen
+  // hanya dihitung sekali selama komponen ini masih tampil.
   const trackedDocs = useRef(new Set()); // Anti-spam per session
 
   const ranges = [
@@ -26,12 +48,14 @@ export default function PopularDocs({ docs = [] }) {
     { id: "1y", label: "1 Tahun" },
   ];
 
+  // Jumlah views terbesar; dipakai untuk menghitung lebar bar (views / maxViews * 100%).
   const maxViews = useMemo(() => {
     if (!docs.length) return 0;
     return Math.max(...docs.map(d => d.views || 0));
   }, [docs]);
 
   // Chart data format
+  // Ambil 5 dokumen pertama, potong judul > 20 huruf agar muat di sumbu, lalu urutkan dari views terbanyak.
   const chartData = useMemo(() => {
     return docs.slice(0, 5).map(doc => ({
       name: doc.name.length > 20 ? doc.name.substring(0, 20) + "..." : doc.name,
@@ -42,6 +66,17 @@ export default function PopularDocs({ docs = [] }) {
   }, [docs]);
 
   // Fungsi untuk menambah view count (Sama dengan DataList)
+  /**
+   * handleIncrementView — menambah hitungan "dilihat" sebuah dokumen (maksimal sekali per aksi per dokumen).
+   * Dipakai oleh: klik item daftar, klik batang grafik, dan DocumentDetailModal (prop onIncrementView).
+   * Alur:
+   *  1. Buat kunci "idDokumen:jenisAksi"; jika sudah pernah dicatat (ada di trackedDocs) → berhenti.
+   *  2. Jika dokumen ini sedang terbuka di modal → naikkan angka views di modal (setSelectedDoc dengan prev).
+   *  3. Catat kunci ke trackedDocs.
+   *  4. Panggil API: PATCH /api/regulations/{docId} (tanpa body) → server menambah viewCount +1,
+   *     balasan { message }. Balasan tidak dipakai di sini.
+   * Catatan: angka di daftar (prop docs) tidak ikut berubah karena data itu milik halaman induk.
+   */
   const handleIncrementView = async (docId, actionType = 'view') => {
     const trackKey = `${docId}:${actionType}`;
     if (!docId || trackedDocs.current.has(trackKey)) return;
@@ -61,6 +96,15 @@ export default function PopularDocs({ docs = [] }) {
     }
   };
 
+  /**
+   * CustomTooltip — kotak info saat kursor di atas batang grafik.
+   * Dipakai oleh: <Tooltip content={<CustomTooltip />} /> milik recharts di bawah.
+   * Props (diisi otomatis oleh recharts):
+   *  - active: kursor sedang di atas batang atau tidak.
+   *  - payload: data batang; payload[0].payload.fullName = judul lengkap, payload[0].value = views.
+   * Alur:
+   *  1. Jika aktif → tampilkan judul lengkap + jumlah views; jika tidak → null.
+   */
   const CustomTooltip = ({ active, payload }) => {
     if (active && payload && payload.length) {
       return (
@@ -111,6 +155,7 @@ export default function PopularDocs({ docs = [] }) {
       </div>
 
       {/* Time Range Filter */}
+      {/* Catatan: tombol ini hanya mengganti timeRange; daftar dokumen belum disaring berdasarkan waktu. */}
       <div className="flex items-center gap-1.5 mb-6 overflow-x-auto pb-2 scrollbar-hide">
         {ranges.map((r) => (
           <button
@@ -222,6 +267,7 @@ export default function PopularDocs({ docs = [] }) {
         )}
       </div>
 
+      {/* !!selectedDoc mengubah objek/null menjadi true/false: modal terbuka bila ada dokumen terpilih. */}
       <DocumentDetailModal
         isOpen={!!selectedDoc}
         onClose={() => setSelectedDoc(null)}

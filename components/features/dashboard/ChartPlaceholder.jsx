@@ -10,10 +10,27 @@ import {
   Tooltip,
   ResponsiveContainer
 } from "recharts";
+// File ini berisi ChartPlaceholder: grafik area "Tren Pencarian Hukum" di dashboard pengguna,
+// dengan tombol filter rentang waktu (7 hari, 30 hari, 3 bulan, 1 tahun).
+// Walau namanya "Placeholder", komponen ini menampilkan grafik sungguhan memakai library recharts.
 
+/**
+ * ChartPlaceholder — grafik tren jumlah pencarian per tanggal, bisa difilter rentang waktunya.
+ * Dipakai oleh: app/(dashboard)/dashboard/page.js (trends = dashboardData.tren_pencarian dari GET /api/dashboard).
+ * Props:
+ *  - trends: array { date, searches } — tanggal dan jumlah pencarian di tanggal itu.
+ * State:
+ *  - timeRange: id rentang yang dipilih ("7d", "30d", "3m", "1y"); default "30d".
+ * Alur:
+ *  1. Saring data sehingga hanya tanggal dalam rentang terpilih (filteredTrends).
+ *  2. Jika hanya ada 1 titik data, tambahkan titik bantu agar grafik tetap berbentuk garis (chartData).
+ *  3. Tampilkan AreaChart; jika data kosong tampilkan pesan "Data tren belum tersedia".
+ * Catatan: legenda "Target Kuartal" di bagian bawah hanya hiasan; tidak ada garis target di grafik.
+ */
 export default function ChartPlaceholder({ trends = [] }) {
   const [timeRange, setTimeRange] = useState("30d");
 
+  // Pilihan rentang waktu: id (kunci), label (teks tombol), days (jumlah hari ke belakang).
   const ranges = [
     { id: "7d", label: "7 Hari", days: 7 },
     { id: "30d", label: "30 Hari", days: 30 },
@@ -22,6 +39,8 @@ export default function ChartPlaceholder({ trends = [] }) {
   ];
 
   // Filter trends based on selected range by actual date
+  // useMemo = hitung ulang HANYA jika trends atau timeRange berubah (hasilnya "diingat" agar hemat kerja).
+  // Batas (cutoff) = hari ini dikurangi N hari, dibulatkan ke jam 00:00.
   const filteredTrends = useMemo(() => {
     if (!trends || trends.length === 0) return [];
 
@@ -35,6 +54,8 @@ export default function ChartPlaceholder({ trends = [] }) {
     return trends.filter(d => new Date(d.date) >= cutoff);
   }, [trends, timeRange]);
 
+  // Grafik area butuh minimal 2 titik untuk menggambar garis. Jika hanya ada 1 data,
+  // tambahkan titik "Sebelumnya" (0) dan "Sekarang" (nilai sama) di kiri-kanannya.
   const chartData = useMemo(() => {
     if (filteredTrends.length === 1) {
       return [
@@ -46,6 +67,17 @@ export default function ChartPlaceholder({ trends = [] }) {
     return filteredTrends;
   }, [filteredTrends]);
 
+  /**
+   * CustomTooltip — kotak info yang muncul saat kursor berada di atas titik grafik.
+   * Dipakai oleh: <Tooltip content={<CustomTooltip />} /> milik recharts di bawah.
+   * Props (diisi otomatis oleh recharts):
+   *  - active: true jika kursor sedang di atas titik.
+   *  - payload: data titik tersebut; payload[0].value = jumlah pencarian.
+   *  - label: tanggal titik tersebut.
+   * Alur:
+   *  1. Jika aktif dan ada data → tampilkan tanggal + jumlah pencarian.
+   *  2. Jika tidak → null.
+   */
   const CustomTooltip = ({ active, payload, label }) => {
     if (active && payload && payload.length) {
       return (
@@ -109,6 +141,7 @@ export default function ChartPlaceholder({ trends = [] }) {
 
               <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#f1f5f9" />
 
+              {/* Sumbu X = tanggal. tickFormatter mengubah "2026-12-15" menjadi "15 Des 2026"; jika bukan tanggal valid (mis. "Sebelumnya"), teks asli dipakai. */}
               <XAxis
                 dataKey="date"
                 axisLine={false}

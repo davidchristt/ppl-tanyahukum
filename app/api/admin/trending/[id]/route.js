@@ -1,8 +1,27 @@
+// =====================================================================
+// Endpoint: /api/admin/trending/[id]   (khusus ADMIN; contoh: /api/admin/trending/abc-123)
+// Method  : DELETE (hapus satu isu), PATCH (edit satu isu)
+// Ringkasan: folder [id] = segmen dinamis Next.js; bagian URL setelah /trending/ menjadi
+//            params.id, yaitu id baris di tabel TrendingIssue.
+// =====================================================================
 import { NextResponse } from "next/server";
 import prisma from '@/lib/prisma';
 import { requireAdmin, normalizeHttpUrl } from '@/lib/security';
 
 // DELETE: Hapus Isu Terkini
+/**
+ * [DELETE /api/admin/trending/[id]] — menghapus satu isu terkini.
+ * Dipanggil oleh: components/admin/dashboard/AdminActivityList.jsx (fetch(`/api/admin/trending/${id}`, { method: "DELETE" })).
+ * Input: params.id dari URL.
+ * Alur:
+ *  1. requireAdmin() → 401/403.
+ *  2. Ambil id dari params (di-await karena params berupa Promise di Next.js versi baru).
+ *  3. Hapus TrendingIssue dengan id tsb. (bila id tidak ada, Prisma melempar error → 500).
+ * Balasan: 200 { message: "Isu terkini berhasil dihapus" }; 401 / 403 / 500 { error }.
+ * Keamanan: dua lapis — middleware.js menolak request ke /api/admin tanpa token JWT ber-role ADMIN,
+ *   lalu requireAdmin() (lib/security.js) mengecek ulang role ADMIN langsung dari database
+ *   (401 bila belum login, 403 bila bukan admin).
+ */
 export async function DELETE(req, { params }) {
   try {
     const auth = await requireAdmin();
@@ -26,6 +45,20 @@ export async function DELETE(req, { params }) {
 }
 
 // PATCH: Edit Isu Terkini
+/**
+ * [PATCH /api/admin/trending/[id]] — mengubah judul, deskripsi, link berita, dan lokasi sebuah isu.
+ * Dipanggil oleh: components/admin/dashboard/AdminActivityList.jsx
+ *   (fetch(`/api/admin/trending/${editingIssue.id}`, { method: "PATCH" })).
+ * Input: params.id dari URL; body JSON { title, description (wajib), newsLink?, location? }.
+ * Alur:
+ *  1. requireAdmin() → 401/403.
+ *  2. Validasi newsLink (harus http/https bila diisi) → 400; title & description wajib → 400.
+ *  3. Update TrendingIssue. newsLink/location yang dikosongkan disimpan sebagai null.
+ * Balasan: 200 { isu yang sudah diubah }; 400 / 401 / 403 / 500 { error }.
+ * Keamanan: dua lapis — middleware.js menolak request ke /api/admin tanpa token JWT ber-role ADMIN,
+ *   lalu requireAdmin() (lib/security.js) mengecek ulang role ADMIN langsung dari database
+ *   (401 bila belum login, 403 bila bukan admin).
+ */
 export async function PATCH(req, { params }) {
   try {
     const auth = await requireAdmin();

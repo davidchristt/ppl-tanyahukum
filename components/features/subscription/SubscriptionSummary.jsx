@@ -1,7 +1,27 @@
 "use client";
+// File ini berisi SubscriptionSummary: langkah 2 pada pop-up langganan, yaitu
+// ringkasan pembelian (data pengguna, paket, harga, fitur), syarat & ketentuan,
+// kotak centang persetujuan, dan tombol "Bayar Sekarang".
 
 import { useState } from "react";
 
+/**
+ * SubscriptionSummary — menampilkan ringkasan pembelian sebelum membayar.
+ * Dipakai oleh: components/features/subscription/SubscriptionList.jsx (saat step === "summary", dengan embedded).
+ * Props:
+ *  - user: data user (nama, email, foto, tier) untuk ditampilkan.
+ *  - selectedPlan: paket yang dipilih { id, name, price, benefits[] }.
+ *  - onBack: kembali ke langkah sebelumnya (dipakai tombol X di mode berdiri sendiri).
+ *  - onPay: fungsi bayar (handleCheckout di SubscriptionList).
+ *  - isLoading: true selama transaksi sedang dibuat (tombol bayar menampilkan spinner).
+ *  - embedded: true = hanya isi; false = dibungkus kartu sendiri dengan tombol tutup.
+ * State:
+ *  - agree: true jika kotak "Saya menyetujui syarat & ketentuan" dicentang. Tombol bayar hanya aktif bila true.
+ * Alur:
+ *  1. Tampilkan info user, detail paket, dan syarat & ketentuan (bisa dibuka-tutup lewat <details>).
+ *  2. Pengguna mencentang persetujuan → tombol "Bayar Sekarang" aktif.
+ *  3. Klik tombol → onPay dijalankan.
+ */
 export default function SubscriptionSummary({
   user,
   selectedPlan,
@@ -12,9 +32,20 @@ export default function SubscriptionSummary({
 }) {
   const [agree, setAgree] = useState(false);
 
+  // Nilai cadangan bila data user tidak punya nama/email.
   const userName = user?.name || "User";
   const userEmail = user?.email || "user@email.com";
 
+  /**
+   * Content — isi ringkasan pembelian, dipisah agar bisa dipakai di mode embedded maupun berdiri sendiri.
+   * Dipakai oleh: bagian return di bawah (<Content />).
+   * Alur:
+   *  1. Judul (versi ringkas bila embedded).
+   *  2. Kartu info user, detail paket & fitur, syarat & ketentuan.
+   *  3. Kotak centang persetujuan dan tombol bayar.
+   * Catatan: Content dibuat di DALAM komponen, jadi setiap kali `agree` berubah React membuat ulang
+   *   seluruh isinya dari nol (mis. bagian <details> yang sedang terbuka bisa tertutup lagi).
+   */
   const Content = () => (
     <>
       {/* Header — compact in embedded mode */}
@@ -151,6 +182,7 @@ export default function SubscriptionSummary({
       </label>
 
       {/* Pay Button */}
+      {/* Tombol nonaktif bila persetujuan belum dicentang atau transaksi sedang diproses. */}
       <button
         onClick={onPay}
         disabled={!agree || isLoading}

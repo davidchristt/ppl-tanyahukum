@@ -32,7 +32,22 @@
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+
+# cache compiler & alat lokal (dibuat otomatis, beda tiap komputer)
+/.swc/
+.eslintcache
+/blob-report/
+/playwright/.cache/
+
+# editor & file sementara
+.idea/
+*.swp
+*.log
+
+# pengaturan pribadi Claude Code
+.claude/settings.local.json
 
 # debug
 npm-debug.log*

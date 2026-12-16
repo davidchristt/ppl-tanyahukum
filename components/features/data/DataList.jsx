@@ -2,10 +2,36 @@
 
 import { useState, useEffect, useRef } from "react";
 import DocumentDetailModal from "./DocumentDetailModal";
+// File ini berisi DataList: isi utama halaman "Pusat Data Hukum" untuk pengguna.
+// Fitur: kotak pencarian (dengan debounce), filter kategori, urutan (A-Z/Populer/Terbaru),
+// kartu dokumen, paginasi (nomor halaman), dan modal detail dokumen (baca/unduh).
 
 // Kategori yang tersedia sesuai backend
 const CATEGORIES = ["Semua", "Ketenagakerjaan", "Perdata"];
 
+/**
+ * DataList — daftar dokumen regulasi dengan pencarian, filter, urutan, dan paginasi.
+ * Dipakai oleh: app/(data)/pusat-data/page.js.
+ * Props: tidak ada.
+ * State:
+ *  - documents: daftar dokumen di halaman yang sedang tampil (dari server).
+ *  - isLoading: true saat data sedang diambil (tampil spinner).
+ *  - searchQuery: teks yang sedang diketik di kotak cari (berubah tiap ketukan).
+ *  - debouncedSearch: salinan searchQuery yang baru diperbarui 500 ms setelah berhenti mengetik;
+ *    nilai inilah yang dikirim ke server.
+ *  - activeCategory: kategori terpilih ("Semua" = tanpa filter).
+ *  - currentPage: nomor halaman yang sedang dilihat.
+ *  - totalPages: jumlah seluruh halaman (dari meta balasan server).
+ *  - selectedDoc: dokumen yang dibuka di modal detail (null = modal tertutup).
+ *  - sortBy: kolom urutan ("title", "viewCount", "createdAt").
+ *  - isEditingPage: true saat nomor halaman aktif diubah menjadi kotak input "loncat ke halaman".
+ *  - pageInputValue: isi kotak input loncat halaman.
+ * Alur:
+ *  1. Pengguna mengetik → tunggu 500 ms (debounce) → debouncedSearch berubah.
+ *  2. Pencarian/kategori berubah → kembali ke halaman 1.
+ *  3. Pencarian, kategori, halaman, atau urutan berubah → ambil data dari GET /api/regulations.
+ *  4. Klik kartu → buka DocumentDetailModal & tambah hitungan dilihat.
+ */
 export default function DataList() {
   const [documents, setDocuments] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -20,9 +46,14 @@ export default function DataList() {
   const [sortBy, setSortBy] = useState("title"); // title, viewCount, createdAt, updatedAt
   const [isEditingPage, setIsEditingPage] = useState(false);
   const [pageInputValue, setPageInputValue] = useState("");
+  // useRef berisi Set kunci "idDokumen:aksi" yang sudah dihitung. Nilainya bertahan antar-render
+  // tanpa memicu render ulang, jadi satu aksi per dokumen hanya dikirim sekali selama halaman terbuka.
   const trackedDocs = useRef(new Set()); // Anti-spam: Track docs already incremented in this session
 
   // Debounce: Tunggu 500ms setelah ngetik baru cari
+  // Cara kerja: setiap ketukan (searchQuery berubah) memasang timer baru 500 ms, dan cleanup
+  // (clearTimeout) membatalkan timer sebelumnya. Jadi debouncedSearch hanya berubah bila
+  // pengguna berhenti mengetik selama 500 ms → server tidak dibanjiri permintaan.
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery);
@@ -35,7 +66,21 @@ export default function DataList() {
     setCurrentPage(1);
   }, [debouncedSearch, activeCategory]);
 
+  // Dependensi [debouncedSearch, activeCategory, currentPage, sortBy]: data diambil ulang
+  // setiap salah satu nilai ini berubah.
   useEffect(() => {
+    /**
+     * fetchData — mengambil satu halaman daftar regulasi dari server.
+     * Dipakai oleh: efek ini (setiap filter/halaman/urutan berubah).
+     * Alur:
+     *  1. Nyalakan isLoading.
+     *  2. Susun query string: page, search (jika ada), category (jika bukan "Semua"), sortBy.
+     *  3. Panggil API: GET /api/regulations?page=..&search=..&category=..&sortBy=..
+     *     Balasan: { data: [dokumen...], meta: { totalData, currentPage, dataPerPage, totalPages } }.
+     *  4. Simpan data ke documents dan meta.totalPages ke totalPages.
+     *  5. Apa pun hasilnya, matikan isLoading (finally).
+     * Catatan: server mengirim 10 dokumen per halaman (limit default karena tidak dikirim di sini).
+     */
     const fetchData = async () => {
       try {
         setIsLoading(true);
@@ -76,6 +121,19 @@ export default function DataList() {
   }, [debouncedSearch, activeCategory, currentPage, sortBy]);
 
   // Fungsi untuk menambah view count ke backend & update local state
+  /**
+   * handleIncrementView — menambah hitungan "dilihat" dokumen di layar dan di server.
+   * Dipakai oleh: klik kartu dokumen ('view'), handleOpenFile ('read'), handleDownloadFile ('download'),
+   *   dan DocumentDetailModal (prop onIncrementView, aksi 'read'/'download').
+   * Alur:
+   *  1. Buat kunci "idDokumen:jenisAksi"; jika sudah tercatat di trackedDocs → berhenti (anti-spam).
+   *  2. Optimistic update: langsung naikkan viewCount di daftar (setDocuments dengan prev) dan
+   *     di modal (setSelectedDoc) sebelum server menjawab, agar terasa cepat.
+   *  3. Catat kunci ke trackedDocs.
+   *  4. Panggil API: PATCH /api/regulations/{docId} (tanpa body) → balasan { message }.
+   * Catatan: jika server gagal, angka di layar TIDAK dikembalikan (hanya peringatan di console).
+   *   Satu dokumen bisa naik sampai 3x (view, read, download) karena kunci dibedakan per aksi.
+   */
   const handleIncrementView = async (docId, actionType = 'view') => {
     const trackKey = `${docId}:${actionType}`;
     if (!docId || trackedDocs.current.has(trackKey)) return;
@@ -109,6 +167,14 @@ export default function DataList() {
   };
 
   // Fungsi untuk membuka link file (Tombol Baca)
+  /**
+   * handleOpenFile — membuka file dokumen di tab baru.
+   * Dipakai oleh: tidak ada pemanggil di file ini saat ini (tombol Baca ada di DocumentDetailModal,
+   *   yang punya logika serupa sendiri).
+   * Alur:
+   *  1. Jika ada fileUrl → catat aksi 'read' lalu buka di tab baru (window.open).
+   *  2. Jika tidak → alert "Link file tidak tersedia."
+   */
   const handleOpenFile = (doc) => {
     if (doc?.fileUrl) {
       handleIncrementView(doc.id, 'read');
@@ -119,6 +185,21 @@ export default function DataList() {
   };
 
   // Fungsi khusus untuk memaksa unduhan (Tombol Unduh) — via server proxy
+  /**
+   * handleDownloadFile — mengunduh file PDF dokumen lewat server (proxy).
+   * Dipakai oleh: tidak ada pemanggil di file ini saat ini (tombol Unduh ada di DocumentDetailModal,
+   *   yang punya salinan logika yang sama).
+   * Alur:
+   *  1. Jika tidak ada fileUrl → alert dan berhenti.
+   *  2. Catat aksi 'download'.
+   *  3. Panggil API: GET /api/regulations/download?url=<fileUrl>&name=<namaFile>
+   *     Balasan sukses: isi file PDF; gagal: JSON { error }.
+   *  4. Jika balasan bukan PDF → tampilkan pesan error.
+   *  5. Ubah balasan jadi Blob, buat URL sementara (createObjectURL), buat tag <a download>
+   *     tersembunyi, klik otomatis, lalu bersihkan tag & URL sementara.
+   * Catatan: lewat proxy karena browser sering menolak "download" langsung dari domain lain.
+   *   encodeURIComponent mengamankan karakter khusus (spasi, &, ?) di dalam URL.
+   */
   const handleDownloadFile = async (doc) => {
     if (!doc?.fileUrl) {
       alert("Link file tidak tersedia.");
@@ -153,6 +234,16 @@ export default function DataList() {
   };
 
   // Helper to generate pagination numbers - Smarter & More Expanded
+  /**
+   * getPaginationRange — menyusun daftar nomor halaman yang ditampilkan, dengan "..." untuk yang dilompati.
+   * Dipakai oleh: bagian paginasi di JSX (getPaginationRange().map(...)).
+   * Alur:
+   *  1. Kumpulkan halaman 1, halaman terakhir, dan 2 halaman di kiri-kanan halaman aktif (delta = 2).
+   *  2. Telusuri daftar itu; variabel l = nomor sebelumnya:
+   *     - jika selisih tepat 2 (hanya 1 nomor terlewat) → masukkan nomor itu (lebih rapi daripada "...").
+   *     - jika selisih lebih dari 2 → masukkan "...".
+   *  3. Contoh: 20 halaman, aktif 10 → [1, "...", 8, 9, 10, 11, 12, "...", 20].
+   */
   const getPaginationRange = () => {
     const delta = 2; // Pages around current page
     const range = [];
@@ -230,6 +321,7 @@ export default function DataList() {
             </div>
 
             {/* Control Bar: Categories & Sorting */}
+            {/* Catatan: tombol kaca pembesar di atas tidak punya onClick; pencarian berjalan otomatis saat mengetik. */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-2 animate-fade-down delay-150">
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 scrollbar-hide">
                 <style jsx>{`
@@ -356,6 +448,8 @@ export default function DataList() {
             </div>
 
             {/* Clean Numerical Pagination Controls - Moved Outside Grid for True Centering */}
+            {/* Paginasi: tombol ‹ dan › memakai setCurrentPage(prev => ...) dengan Math.max/Math.min agar tidak keluar batas 1..totalPages. */}
+            {/* Klik nomor halaman AKTIF → berubah jadi kotak input; ketik nomor lalu Enter untuk loncat, Escape/klik di luar untuk batal. */}
             {totalPages > 1 && (
               <div className="flex justify-center items-center gap-8 mt-16 py-10 border-t border-gray-100/80 dark:border-slate-800 w-full transition-colors">
                 <div className="flex items-center gap-2">

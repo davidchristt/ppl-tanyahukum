@@ -1,7 +1,19 @@
 "use client";
 
 import Header from "@/components/layout/Header";
+// File ini berisi DataPage: tampilan lama/purwarupa halaman Pusat Data dengan data contoh (dummy).
+// Halaman Pusat Data yang dipakai sekarang adalah app/(data)/pusat-data/page.js + DataList.jsx.
 
+/**
+ * DataPage — kerangka statis halaman Pusat Data (kotak cari + 4 kartu dokumen contoh).
+ * Dipakai oleh: tidak ada file yang mengimpornya saat ini (hasil grep); kemungkinan sisa versi awal.
+ * Props: tidak ada.
+ * State: tidak ada.
+ * Alur:
+ *  1. Tampilkan Header.
+ *  2. Tampilkan kotak pencarian (belum terhubung ke logika apa pun).
+ *  3. Tampilkan 4 kartu dokumen contoh dengan teks tetap; tombol Baca/Unduh belum berfungsi.
+ */
 export default function DataPage() {
   return (
     <div className="h-full bg-white/70 backdrop-blur-md rounded-2xl shadow-lg flex flex-col">

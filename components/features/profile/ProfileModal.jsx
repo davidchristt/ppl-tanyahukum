@@ -1,3 +1,7 @@
+// File ini berisi ProfileModal: pop-up "Pengaturan" akun pengguna biasa (bukan admin).
+// Di kiri ada menu tab (Profile, Personalisasi, Tampilan, Keamanan, Penggunaan, Akun),
+// di kanan isi tab yang dipilih. Isi tiap tab dibuat oleh komponen kecil di bagian bawah
+// file ini (SectionGeneral, SectionPersonalization, SectionSecurity, dst.).
 import { useState, useEffect } from "react";
 import ProfileCard from "./ProfileCard";
 import { getProfile, updateProfile, logout, deleteAccount } from "@/lib/client/profile";
@@ -9,6 +13,30 @@ import { useTheme } from "@/components/shared/ThemeProvider";
 import { LEGAL_PATHS } from "@/components/features/legal/legalContent";
 import { PREFERENCE_FIELDS, loadPreferences, savePreferences } from "@/lib/chatPreferences";
 
+/**
+ * ProfileModal — pop-up pengaturan akun dengan beberapa tab.
+ * Dipakai oleh: components/layout/AppShell.jsx (untuk user non-admin; admin memakai AdminProfileModal).
+ * Props:
+ *  - isOpen: true = pop-up tampil.
+ *  - onClose: fungsi dari induk untuk menutup pop-up.
+ *  - user: data user yang sedang login (dipakai untuk foto, nama, dan email di pojok kiri bawah serta ProfileCard).
+ * State:
+ *  - activeTab: tab yang sedang dibuka ("profile" | "personalisasi" | "tampilan" | "keamanan" | "penggunaan" | "akun").
+ *  - showLogoutModal: true = pop-up konfirmasi "Keluar Akun?" tampil.
+ *  - profileData: salinan data profil dari server { name, email, personalContext, avatarChanged }.
+ *    avatarChanged = true setelah foto diganti, agar tombol "Simpan Perubahan" bisa diklik.
+ *  - loading: true selama proses simpan ke server.
+ *  - error: pesan kesalahan yang muncul di pojok kanan bawah ("" = tidak ada).
+ *  - success: true selama 3 detik setelah simpan berhasil (pesan hijau).
+ *  - mounted: true setelah komponen tampil di browser (syarat aman memakai createPortal).
+ * Alur:
+ *  1. Saat dibuka: kunci scroll halaman, pasang tombol Escape, dan ambil data profil dari server.
+ *  2. Pengguna memilih tab di menu kiri → activeTab berubah → isi kanan berganti.
+ *  3. Perubahan nama, konteks personal, dan kata sandi semuanya disimpan lewat handleSave.
+ *  4. Tombol "Keluar Akun" membuka LogoutConfirmModal → handleConfirmLogout.
+ * Catatan: menu tab kiri memakai kelas "hidden md:flex", jadi di layar kecil (HP) menu ini tidak tampil
+ *   dan hanya tab "profile" (default) yang terlihat.
+ */
 export default function ProfileModal({ isOpen, onClose, user }) {
   const [activeTab, setActiveTab] = useState("profile"); // "profile" | "personalisasi" | "keamanan"
   const [showLogoutModal, setShowLogoutModal] = useState(false);
@@ -22,28 +50,48 @@ export default function ProfileModal({ isOpen, onClose, user }) {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [dirty, setDirty] = useState(false); // ada perubahan yang belum disimpan makanya pake dirty
 
+  // INI YANG DITAMBAHKAN!!!!!!!!!!
+  // Tanya dulu sebelum menutup modal bila ada perubahan yang belum disimpan
+  const closeSafely = () => { // Fungsi untuk menutup modal
+    if (dirty && !window.confirm("Perubahan belum disimpan. Yakin keluar?")) return; // Pop up confirm bawaan windows misal ada perubahan, batal balik ke belum disimpan
+    setDirty(false); // set false lagi ga tersimpan
+    setError(""); // error lama dihapus "null"
+    onClose(); // Tutup jendela
+  };
+
+  // Jalan sekali saat komponen muncul
   useEffect(() => {
     setMounted(true);
     return () => setMounted(false);
   }, []);
 
-  // SCROLL LOCK & ESC KEY
+  // Jalan waktu awal sama berubaha
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      const handleEsc = (e) => {
-        if (e.key === "Escape") onClose();
+    if (!dirty) return;  // Gaada perubahan skip
+    const warn = (e) => { e.preventDefault(); e.returnValue = true; };  // Misal ada perubahan, pop up bawaan browser
+    window.addEventListener("beforeunload", warn);  // event listener sebelum  refresh trs tutup
+    return () => window.removeEventListener("beforeunload", warn);  // hapus event listenernya
+  }, [dirty]);
+
+  // Jalan ulang waktu dibuka, ada perubahan dan tutup
+  useEffect(() => { 
+    if (isOpen) { // if dibuka
+      document.body.style.overflow = "hidden";  // kunci bg halaman
+      const handleEsc = (e) => {  // Fungsi buat hander escape
+        if (e.key === "Escape") closeSafely();  // esc ditekan balik ke fungsi yang udah dibuat
       };
-      window.addEventListener("keydown", handleEsc);
+      window.addEventListener("keydown", handleEsc);  // event listener buat handle esc
       return () => {
-        document.body.style.overflow = "auto";
+        document.body.style.overflow = "auto";  // cleanup
         window.removeEventListener("keydown", handleEsc);
       };
     }
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, dirty]);
 
   // LOAD DATA ONCE
+  // Sebenarnya jalan setiap kali modal DIBUKA (isOpen berubah jadi true), jadi data selalu segar.
   useEffect(() => {
     if (!isOpen) return;
     const load = async () => {
@@ -62,6 +110,7 @@ export default function ProfileModal({ isOpen, onClose, user }) {
     load();
   }, [isOpen]);
 
+  // Modal tertutup atau belum siap di browser → tidak menampilkan apa pun.
   if (!isOpen || !mounted) return null;
 
   const handleSave = async (dataToSave) => {
@@ -71,8 +120,9 @@ export default function ProfileModal({ isOpen, onClose, user }) {
 
     try {
       await updateProfile(dataToSave);
-      
+
       // Update local state and reset avatarChanged
+      // prev = isi profileData terbaru; ...prev menyalin semuanya, ...dataToSave menimpa bagian yang diubah.
       setProfileData(prev => ({ ...prev, ...dataToSave, avatarChanged: false }));
 
       // Sync to localStorage if name updated
@@ -92,11 +142,22 @@ export default function ProfileModal({ isOpen, onClose, user }) {
     }
   };
 
+  /**
+   * handleConfirmLogout — benar-benar keluar dari akun setelah pengguna menekan "Ya, Keluar".
+   * Dipakai oleh: LogoutConfirmModal (prop onConfirm).
+   * API: logout() di lib/client/profile.js → POST /api/logout (server menghapus cookie login),
+   *   lalu menghapus data user di localStorage, kirim event "auth-change", dan pindah ke /chatbot.
+   * Alur:
+   *  1. Tutup pop-up konfirmasi.
+   *  2. Tutup pop-up pengaturan.
+   *  3. Jalankan logout.
+   */
   const handleConfirmLogout = async () => {
     setShowLogoutModal(false);
     onClose(); // Close settings
     await logout();
   };
+
 
   const menuItems = [
     { id: "profile", label: "Profile", icon: null },
@@ -107,19 +168,21 @@ export default function ProfileModal({ isOpen, onClose, user }) {
     { id: "akun", label: "Akun", icon: null },
   ];
 
+  // createPortal: gambar modal langsung di <body> agar selalu tampil di atas elemen lain.
   return createPortal(
     <>
       <div
         className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/20 backdrop-blur-md animate-in fade-in duration-300"
-        onClick={onClose}
+        onClick={closeSafely}
       >
+        {/* Klik di latar gelap menutup modal; kotak di bawah memakai e.stopPropagation() agar klik di dalamnya tidak ikut menutup. */}
         <div
           className="relative w-full max-w-4xl h-[90vh] md:h-[640px] bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-[0_32px_64px_-12px_rgba(0,0,0,0.3)] flex overflow-hidden animate-in zoom-in-95 duration-300 mx-4 transition-colors duration-300"
           onClick={(e) => e.stopPropagation()}
         >
           {/* CLOSE BUTTON */}
           <button
-            onClick={onClose}
+            onClick={closeSafely} // Tambah close safely biar balik ke awal
             className="absolute top-6 right-6 z-50 bg-gray-100 hover:bg-gray-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-gray-500 dark:text-gray-400 p-2 rounded-full transition-all active:scale-90"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -133,11 +196,12 @@ export default function ProfileModal({ isOpen, onClose, user }) {
             </div>
 
             <nav className="flex-1 space-y-1.5">
+              {/* Buat satu tombol untuk setiap item di menuItems; klik → ganti activeTab. */}
               {menuItems.map((item) => (
                 <button
                   key={item.id}
                   disabled={item.disabled}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => (!dirty || window.confirm("Perubahan belum disimpan. Yakin pindah?")) && setActiveTab(item.id)}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition-all
                     ${item.disabled ? "opacity-30 cursor-not-allowed" : 
                       activeTab === item.id 
@@ -178,7 +242,8 @@ export default function ProfileModal({ isOpen, onClose, user }) {
           {/* CONTENT PANEL */}
           <div className="flex-1 flex flex-col bg-white dark:bg-slate-900 overflow-y-auto custom-scrollbar transition-colors duration-300">
             <div className="p-10 max-w-2xl mx-auto w-full space-y-8">
-              
+
+              {/* Pola {kondisi && (<.../>)} = tampilkan bagian ini hanya jika kondisinya true. Hanya satu tab yang cocok. */}
               {activeTab === "profile" && (
                 <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-500">
                   <div>
@@ -192,9 +257,12 @@ export default function ProfileModal({ isOpen, onClose, user }) {
                   />
 
                   <SectionGeneral 
+                    key={profileData.name} // dibuat ulang saat data dari server tiba → input langsung terisi, tanpa kedip teks kuning
                     data={profileData} 
                     onSave={handleSave} 
                     loading={loading}
+                    error={error}
+                    setDirty={setDirty}
                   />
                 </div>
               )}
@@ -257,6 +325,7 @@ export default function ProfileModal({ isOpen, onClose, user }) {
 
                   <SectionLegal />
 
+                  {/* deleteAccount berasal dari lib/client/profile.js (DELETE /api/profile). */}
                   <SectionDataAndAccount onDeleteAccount={deleteAccount} />
                 </div>
               )}
@@ -264,7 +333,7 @@ export default function ProfileModal({ isOpen, onClose, user }) {
               {/* FEEDBACK OVERLAY */}
               {(error || success) && (
                 <div className="fixed bottom-10 right-10 z-[60] animate-in slide-in-from-bottom-4">
-                  {error && (
+                  {error && activeTab !== "profile" && (
                     <div className="bg-red-500 text-white px-6 py-3 rounded-2xl shadow-xl text-sm font-bold flex items-center gap-3">
                       <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                       {error}
@@ -294,14 +363,13 @@ export default function ProfileModal({ isOpen, onClose, user }) {
   );
 }
 
-// ==============================
-// INTERNAL SECTION COMPONENTS
-// ==============================
-
-function SectionGeneral({ data, onSave, loading }) {
+function SectionGeneral({ data, onSave, loading, error, setDirty }) {
   const [val, setVal] = useState(data.name);
 
+  // Sinkronkan kolom dengan data terbaru setiap kali data.name berubah.
   useEffect(() => { setVal(data.name); }, [data.name]);
+  // Beri tahu modal apakah nama sudah diubah tapi belum disimpan
+  useEffect(() => { setDirty(val !== data.name); return () => setDirty(false); }, [val, data.name]);
 
   return (
     <div className="space-y-6">
@@ -313,6 +381,8 @@ function SectionGeneral({ data, onSave, loading }) {
           className="w-full px-5 py-4 bg-gray-50 dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-2xl outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all font-medium text-gray-900 dark:text-white"
           placeholder="Nama Anda"
         />
+        {error && <p className="text-xs font-bold text-red-500 ml-1">{error}</p>}
+        {val !== data.name && <p className="text-xs font-bold text-amber-500 ml-1">Perubahan belum disimpan, klik "Simpan Perubahan".</p>}
       </div>
 
       <div className="space-y-2">
@@ -342,25 +412,37 @@ function SectionGeneral({ data, onSave, loading }) {
   );
 }
 
-// Personalisasi gaya jawaban AI (disimpan di browser, dikirim bersama setiap pertanyaan)
-// + konteks personal (disimpan di akun).
 function SectionPersonalization({ data, onSave, loading }) {
   const [val, setVal] = useState(data.personalContext);
   const [prefs, setPrefs] = useState({});
   const [savedKey, setSavedKey] = useState(null);
 
+  // Ikuti nilai personalContext terbaru dari ProfileModal.
   useEffect(() => { setVal(data.personalContext); }, [data.personalContext]);
+  // [] → hanya sekali saat tampil: muat pilihan gaya jawaban dari localStorage.
   useEffect(() => { setPrefs(loadPreferences()); }, []);
 
+  /**
+   * changePref — mengubah satu pilihan gaya jawaban lalu langsung menyimpannya.
+   * Dipakai oleh: setiap <select> gaya jawaban (onChange).
+   * Alur:
+   *  1. Buat salinan prefs dengan nilai baru untuk `key`.
+   *  2. Jika nilainya "default", hapus kunci itu (artinya kembali ke bawaan).
+   *  3. Simpan ke state dan ke localStorage (savePreferences).
+   *  4. Tampilkan "Tersimpan" untuk kunci ini, lalu sembunyikan setelah 1,5 detik.
+   */
   const changePref = (key, value) => {
     const next = { ...prefs, [key]: value };
     if (value === "default") delete next[key];
     setPrefs(next);
     savePreferences(next);
     setSavedKey(key);
+    // Setelah 1500 ms, hapus tanda "Tersimpan" — tapi hanya bila savedKey masih kunci yang sama
+    // (kalau pengguna sudah mengubah pilihan lain, jangan hapus tanda milik pilihan lain itu).
     setTimeout(() => setSavedKey((k) => (k === key ? null : k)), 1500);
   };
 
+  // true jika ada minimal satu pilihan yang bukan default → tombol "Kembalikan default" ditampilkan.
   const isCustomized = Object.keys(prefs).length > 0;
 
   return (
@@ -455,6 +537,7 @@ function SectionSecurity({ onSave, loading }) {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   // ENSURE EMPTY ON MOUNT
+  // [] → jalan sekali saat tab ini tampil: pastikan semua kolom kosong.
   useEffect(() => {
     setForm({
       currentPassword: "",
@@ -463,11 +546,27 @@ function SectionSecurity({ onSave, loading }) {
     });
   }, []);
 
+  /**
+   * handleChange — memperbarui satu kolom kata sandi saat pengguna mengetik.
+   * Dipakai oleh: ketiga <input> kata sandi (onChange).
+   * Alur:
+   *  1. Salin form lama lalu timpa kolom yang namanya sama dengan atribut `name` input.
+   *  2. Hapus pesan error lama.
+   */
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
     setError("");
   };
 
+  /**
+   * handleInitialSubmit — memeriksa isi formulir sebelum menampilkan kotak konfirmasi.
+   * Dipakai oleh: tombol "Ubah Password" (onClick).
+   * Alur:
+   *  1. Semua kolom wajib diisi.
+   *  2. Kata sandi baru minimal 8 karakter.
+   *  3. Kata sandi baru dan konfirmasinya harus sama.
+   *  4. Jika semua lolos, tampilkan kotak konfirmasi (belum mengirim ke server).
+   */
   const handleInitialSubmit = () => {
     if (!form.currentPassword || !form.newPassword || !form.confirmPassword) {
       setError("Semua field wajib diisi");
@@ -487,6 +586,17 @@ function SectionSecurity({ onSave, loading }) {
     setShowConfirmModal(true);
   };
 
+  /**
+   * handleConfirmedSave — mengirim kata sandi lama & baru ke server setelah pengguna menekan "Ya, Ubah".
+   * Dipakai oleh: tombol "Ya, Ubah" di kotak konfirmasi.
+   * API: lewat onSave (handleSave di ProfileModal) → PATCH /api/profile, body { currentPassword, newPassword }.
+   * Alur:
+   *  1. Tutup kotak konfirmasi.
+   *  2. Tunggu onSave selesai.
+   *  3. Kosongkan ketiga kolom.
+   * Catatan: handleSave menangkap error sendiri (tidak melempar ulang), jadi formulir
+   *   tetap dikosongkan walaupun penggantian kata sandi gagal. Pesan error tampil di pojok kanan bawah.
+   */
   const handleConfirmedSave = async () => {
     setShowConfirmModal(false);
     await onSave({ 
@@ -673,6 +783,16 @@ function SectionAppearance() {
 
 // ── Tab Akun: daftar pengaturan sederhana (dokumen legal, hapus riwayat, hapus akun) ──
 
+/**
+ * SettingsGroup — kotak berjudul yang membungkus beberapa baris pengaturan (SettingsRow).
+ * Dipakai oleh: SectionLegal dan SectionDataAndAccount di file ini.
+ * Props:
+ *  - title: judul kelompok.
+ *  - children: baris-baris pengaturan di dalamnya.
+ * State: tidak ada.
+ * Alur:
+ *  1. Tampilkan judul, lalu isi dalam kotak berbingkai dengan garis pemisah antarbaris.
+ */
 function SettingsGroup({ title, children }) {
   return (
     <section>
@@ -696,23 +816,33 @@ function SettingsRow({ title, description, children }) {
   );
 }
 
+// Kumpulan kelas Tailwind untuk tombol berbentuk "pil" (bulat panjang), disimpan di konstanta agar bisa dipakai ulang.
+// pillNeutral = tombol abu-abu biasa, pillDanger = tombol merah untuk aksi berbahaya (hapus).
 const pillButton =
   "inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition-colors disabled:opacity-40";
 const pillNeutral = `${pillButton} border-gray-200 dark:border-slate-600 bg-gray-50 dark:bg-slate-800 text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-slate-700`;
 const pillDanger = `${pillButton} border-red-200 dark:border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10`;
 
-// Dialog konfirmasi 2 langkah: (1) penjelasan → (2) ketik HAPUS
+
 function ConfirmDeleteDialog({ open, title, description, consequences, confirmLabel, busy, error, onConfirm, onClose }) {
   const [step, setStep] = useState(1);
   const [text, setText] = useState("");
 
+  // Reset ke langkah awal setiap kali `open` berubah menjadi true.
   useEffect(() => {
     if (open) { setStep(1); setText(""); }
   }, [open]);
 
   if (!open) return null;
+  /**
+   * close — menutup pop-up, kecuali saat proses hapus sedang berjalan.
+   * Dipakai oleh: latar gelap (onClick) dan tombol "Batal".
+   * Alur:
+   *  1. Jika busy false, panggil onClose; jika busy true, abaikan klik.
+   */
   const close = () => { if (!busy) onClose(); };
 
+  // Ditampilkan langsung di <body> lewat createPortal agar berada di atas ProfileModal.
   return createPortal(
     <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-black/40" onClick={close} />
@@ -768,6 +898,7 @@ function ConfirmDeleteDialog({ open, title, description, consequences, confirmLa
   );
 }
 
+// Ikon kecil "buka di tab baru" (kotak dengan panah keluar), disimpan sebagai elemen JSX siap pakai.
 const EXTERNAL_ICON = (
   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -776,6 +907,14 @@ const EXTERNAL_ICON = (
   </svg>
 );
 
+/**
+ * SectionLegal — kelompok "Dokumen legal" di tab Akun: link ke Kebijakan Privasi dan Syarat & Ketentuan.
+ * Dipakai oleh: ProfileModal di file ini (saat activeTab === "akun").
+ * Props: tidak ada. State: tidak ada.
+ * Alur:
+ *  1. Tampilkan dua baris dengan tombol "Buka" yang membuka /privacy-policy dan /terms-of-service
+ *     (dari LEGAL_PATHS) di tab baru (target="_blank").
+ */
 function SectionLegal() {
   return (
     <SettingsGroup title="Dokumen legal">
@@ -793,14 +932,45 @@ function SectionLegal() {
   );
 }
 
+/**
+ * SectionDataAndAccount — kelompok "Data dan akun" di tab Akun: hapus semua riwayat chat dan hapus akun.
+ * Dipakai oleh: ProfileModal di file ini (saat activeTab === "akun").
+ * Props:
+ *  - onDeleteAccount: fungsi hapus akun (ProfileModal memberi deleteAccount dari lib/client/profile.js).
+ * State:
+ *  - dialog: pop-up mana yang terbuka ("history" | "account" | null = tidak ada).
+ *  - busy: true selama proses hapus berjalan.
+ *  - error: pesan kesalahan dari proses hapus.
+ *  - notice: pesan hasil, mis. "5 percakapan telah dihapus." (menggantikan keterangan baris riwayat).
+ * Alur:
+ *  1. Klik "Hapus riwayat" / "Hapus akun" → open(...) membuka ConfirmDeleteDialog yang sesuai.
+ *  2. Setelah pengguna mengetik HAPUS dan konfirmasi → deleteHistory atau deleteAccount dijalankan.
+ */
 function SectionDataAndAccount({ onDeleteAccount }) {
   const [dialog, setDialog] = useState(null); // "history" | "account" | null
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  /**
+   * open — membuka pop-up konfirmasi tertentu.
+   * Dipakai oleh: tombol "Hapus riwayat" (open("history")) dan "Hapus akun" (open("account")).
+   * Alur:
+   *  1. Hapus error lama, lalu set dialog ke nilai `which`.
+   */
   const open = (which) => { setError(""); setDialog(which); };
 
+  /**
+   * deleteHistory — menghapus seluruh riwayat percakapan milik pengguna.
+   * Dipakai oleh: ConfirmDeleteDialog "history" (prop onConfirm).
+   * API: deleteAllChats (lib/client/chat.js) → DELETE /api/chat/history, body { confirm: "HAPUS" },
+   *   balasan { success: true, deletedChats: <jumlah> }. Fungsi itu juga membersihkan chat aktif di localStorage.
+   * Alur:
+   *  1. Nyalakan busy, hapus error lama.
+   *  2. Kirim permintaan hapus.
+   *  3. Sukses → tutup pop-up dan tampilkan jumlah percakapan yang terhapus.
+   *  4. Gagal → tampilkan error di pop-up. busy dimatikan di finally.
+   */
   const deleteHistory = async () => {
     setBusy(true);
     setError("");
@@ -815,6 +985,19 @@ function SectionDataAndAccount({ onDeleteAccount }) {
     }
   };
 
+  /**
+   * deleteAccount — menghapus akun pengguna secara permanen.
+   * Dipakai oleh: ConfirmDeleteDialog "account" (prop onConfirm).
+   * API: onDeleteAccount = deleteAccount di lib/client/profile.js → DELETE /api/profile,
+   *   balasan { message: "Akun berhasil dihapus selamanya" } + cookie login dihapus; lalu browser pindah ke /chatbot.
+   * Alur:
+   *  1. Nyalakan busy, hapus error lama.
+   *  2. Jalankan penghapusan akun.
+   *  3. Jika gagal, tampilkan error dan matikan busy.
+   * Catatan: tidak ada `finally` di sini — jika sukses, halaman langsung berpindah,
+   *   jadi busy sengaja dibiarkan true agar tombol tidak bisa diklik lagi.
+   *   Nama fungsi ini sama dengan deleteAccount yang di-import di atas file, tapi yang ini versi lokal di dalam komponen.
+   */
   const deleteAccount = async () => {
     setBusy(true);
     setError("");

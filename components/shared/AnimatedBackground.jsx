@@ -1,11 +1,30 @@
 "use client";
 
+// File ini berisi latar belakang animasi (gradien + "gelembung" melayang) untuk seluruh aplikasi.
+// Hanya hiasan visual, tidak ada logika data.
+
 import { useState, useEffect } from "react";
 
+/**
+ * AnimatedBackground — latar belakang dekoratif bergerak di belakang semua halaman.
+ * Dipakai oleh: app/layout.js.
+ * Props: tidak ada.
+ * State:
+ *  - mounted: true setelah komponen tampil di browser.
+ *  - particles: daftar style (ukuran, posisi, durasi animasi) untuk 6 gelembung acak.
+ * Alur:
+ *  1. Setelah tampil di browser, buat 6 gelembung dengan ukuran/posisi acak.
+ *  2. Render gradien, blur tengah, pola tekstur, lalu gelembung-gelembung itu.
+ *  3. Animasi "float" didefinisikan lewat <style jsx global> (CSS yang ditulis langsung di
+ *     komponen, fitur styled-jsx bawaan Next.js) di bagian bawah JSX.
+ * Catatan: angka acak (Math.random) sengaja dibuat di useEffect (hanya di browser). Kalau dibuat
+ * saat render, hasil acak di server dan browser akan berbeda → error "hydration mismatch".
+ */
 export default function AnimatedBackground() {
   const [mounted, setMounted] = useState(false);
   const [particles, setParticles] = useState([]);
 
+  // [] = hanya jalan sekali saat komponen pertama kali tampil di browser.
   useEffect(() => {
     setMounted(true);
     // Generate particles ONLY on client side to avoid hydration mismatch

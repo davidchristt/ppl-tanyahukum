@@ -1,9 +1,26 @@
 "use client";
 
+// ============================================================
+// AIDisclaimer.jsx — teks peringatan kecil "TanyaHukum bisa salah" di bawah kotak chat,
+// plus tombol "Keterbatasan AI" yang membuka jendela (modal) berisi 4 poin keterbatasan AI.
+// ============================================================
+
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 
 // Baris disclaimer di bawah kotak chat + modal keterbatasan AI
+/**
+ * AIDisclaimer — komponen React: baris peringatan + tombol pembuka modal keterbatasan AI.
+ * Dipakai oleh: components/features/chat/ChatArea.jsx (di layar awal dan di bawah kotak chat)
+ * Props:
+ *  - className: class CSS tambahan dari pemanggil (mis. jarak atas), bawaan "".
+ * State:
+ *  - isOpen: true bila modal "Keterbatasan AI" sedang ditampilkan.
+ * Alur:
+ *  1. Tampilkan kalimat peringatan dan tombol "Keterbatasan AI".
+ *  2. Klik tombol → isOpen = true → AILimitationsModal muncul.
+ *  3. Modal memanggil onClose → isOpen = false → modal hilang.
+ */
 export default function AIDisclaimer({ className = "" }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -25,6 +42,7 @@ export default function AIDisclaimer({ className = "" }) {
   );
 }
 
+// Daftar poin yang ditampilkan di dalam modal (judul + penjelasan). Ubah di sini untuk mengganti isi modal.
 const POINTS = [
   {
     title: "Jawaban bisa salah",
@@ -44,23 +62,42 @@ const POINTS = [
   },
 ];
 
+/**
+ * AILimitationsModal — komponen React: jendela pop-up berisi daftar keterbatasan AI.
+ * Dipakai oleh: AIDisclaimer (file ini), hanya saat isOpen = true.
+ * Props:
+ *  - onClose: fungsi untuk menutup modal (dipanggil saat klik latar, tombol X/Mengerti, atau tombol Escape).
+ * State:
+ *  - mounted: false pada render pertama, lalu true setelah komponen terpasang di browser.
+ *    Diperlukan karena createPortal butuh document.body yang hanya ada di browser.
+ * Alur:
+ *  1. Setelah tampil: set mounted, kunci scroll halaman, dengarkan tombol Escape.
+ *  2. Render modal lewat createPortal langsung ke <body> (agar tampil di atas semua elemen).
+ *  3. Saat ditutup: kembalikan scroll halaman dan lepas pendengar tombol (cleanup).
+ */
 function AILimitationsModal({ onClose }) {
   const [mounted, setMounted] = useState(false);
 
+  // Jalan saat modal muncul (dan bila onClose berganti)
   useEffect(() => {
     setMounted(true);
+    // Simpan gaya overflow lama lalu kunci scroll halaman di belakang modal
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // Tekan Escape → tutup modal
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
+    // Cleanup: kembalikan scroll & lepas pendengar keyboard
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
 
+  // Belum terpasang di browser → jangan render apa pun dulu
   if (!mounted) return null;
 
+  // Klik latar gelap menutup modal; klik di kotak putih tidak (stopPropagation)
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm px-4"

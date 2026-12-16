@@ -1,18 +1,39 @@
 "use client";
+// AdminIssueDetailModal.jsx — popup "Detail Isu Terkini" (hanya baca) di dashboard admin.
+// Menampilkan judul, status, deskripsi, tanggal, lokasi, link sumber, dan ID isu.
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * [AdminIssueDetailModal] — Popup detail satu isu terkini, bisa ditutup atau dihapus dari sini.
+ * Dipakai oleh: AdminActivityList.jsx (saat sebuah isu diklik).
+ * Props:
+ *  - item: objek isu yang ditampilkan (title, desc/description, location, link/newsLink, isActive, id, ...).
+ *  - onClose: fungsi untuk menutup popup.
+ *  - onDelete: fungsi opsional; jika ada, tombol "Hapus Isu" ditampilkan.
+ * State:
+ *  - mounted: true setelah komponen tampil di browser (syarat aman memakai document.body).
+ * Alur:
+ *  1. Saat muncul, pasang listener tombol Escape untuk menutup popup.
+ *  2. Hitung tanggal publish yang rapi dan waktu relatif ("3 hari lalu").
+ *  3. Render isi popup ke document.body memakai createPortal.
+ *  4. Klik area gelap di luar kotak → onClose; klik di dalam kotak tidak menutup (stopPropagation).
+ * Catatan: data dari AdminActivityList tidak membawa publishDate/createdAt, jadi tanggal bisa tampil "—".
+ */
 export default function AdminIssueDetailModal({ item, onClose, onDelete }) {
   const [mounted, setMounted] = useState(false);
 
+  // Jalan saat muncul dan setiap onClose berubah. Cleanup melepas listener keyboard.
   useEffect(() => {
     setMounted(true);
+    // Tekan tombol Esc di keyboard → tutup popup.
     const handleEsc = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handleEsc);
     return () => { setMounted(false); document.removeEventListener('keydown', handleEsc); };
   }, [onClose]);
 
+  // Belum ada data atau belum di browser → jangan render apa-apa.
   if (!item || !mounted) return null;
 
   const publishDate = item.publishDate || item.createdAt;
@@ -20,6 +41,8 @@ export default function AdminIssueDetailModal({ item, onClose, onDelete }) {
     ? new Date(publishDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     : "—";
 
+  // Pola "(() => { ... })()" = fungsi yang langsung dipanggil; hasilnya (teks waktu relatif) disimpan ke relativeTime.
+  // 60000 ms = 1 menit, 3600000 ms = 1 jam, 86400000 ms = 1 hari.
   const relativeTime = (() => {
     if (!publishDate) return "";
     const diff = Date.now() - new Date(publishDate).getTime();
@@ -107,5 +130,6 @@ export default function AdminIssueDetailModal({ item, onClose, onDelete }) {
     </div>
   );
 
+  // Tampilkan popup langsung di <body> agar selalu berada di atas elemen lain.
   return createPortal(modalContent, document.body);
 }

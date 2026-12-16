@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/auth/register
+// Method  : POST (daftar akun baru dengan email & password)
+// Ringkasan: memvalidasi input, memastikan email belum dipakai, lalu menyimpan user
+//            baru dengan password yang sudah di-hash (diacak satu arah) memakai bcrypt.
+// =====================================================================
 // logika registrasi akun
 
 import { NextResponse } from 'next/server';
@@ -6,6 +12,20 @@ import { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { rateLimit } from '@/lib/rateLimit';
 
+/**
+ * [POST /api/auth/register] — membuat akun baru (email + password).
+ * Dipanggil oleh: lib/client/auth.js → registerUser() (dipakai components/features/auth/RegisterForm.jsx).
+ * Input (body JSON): { email, password }
+ * Alur:
+ *  1. Ambil IP pengirim dari header proxy, lalu rate limit maks. 10 per menit per IP → 429.
+ *  2. Rapikan email (trim + huruf kecil) dan password (trim).
+ *  3. Validasi: wajib diisi, format email benar, password minimal 8 karakter → 400.
+ *  4. Cek email di tabel User → 409 bila sudah ada (pesan khusus bila akun itu daftar via Google).
+ *  5. Hash password dengan bcrypt (10 = tingkat kerumitan / "salt rounds"), lalu buat User baru.
+ * Balasan: 201 { message: "Registrasi berhasil" }; 400 / 409 / 429 / 500 { error }.
+ *   Catatan: endpoint ini TIDAK langsung membuat user login (tidak memasang cookie).
+ * Keamanan: rate limit; password tidak pernah disimpan dalam bentuk asli (hanya hash-nya).
+ */
 export async function POST(request) {
   try {
     const ip =
@@ -67,6 +87,7 @@ export async function POST(request) {
   } catch (error) {
     console.error("Register Error:", error);
 
+    // P2002 = email bentrok (dua pendaftaran bersamaan dengan email sama); kolom email bersifat unik
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json({ error: 'Email sudah digunakan' }, { status: 409 });
     }

@@ -1,5 +1,21 @@
 "use client";
+// AdminActivityItem.jsx — satu baris "isu terkini" di kartu Isu Terkini dashboard admin.
+// Bagian dari pola CRUD List/Item/Modal: AdminActivityList (List) → AdminActivityItem (Item)
+// → AdminIssueModal (form tambah/edit) & AdminIssueDetailModal (lihat detail).
 
+/**
+ * [AdminActivityItem] — Menampilkan judul, waktu, dan lokasi satu isu + tombol Edit/Hapus saat hover.
+ * Dipakai oleh: AdminActivityList.jsx (satu item per isu).
+ * Props:
+ *  - item: objek isu { title, time, location, ... }.
+ *  - onDelete: dipanggil saat tombol Hapus diklik.
+ *  - onView: dipanggil saat baris diklik (membuka detail).
+ *  - onEdit: dipanggil saat tombol Edit diklik (opsional, dipanggil dengan onEdit?.()).
+ * Alur:
+ *  1. Klik di mana saja pada baris → onView.
+ *  2. Klik tombol Edit/Hapus → e.stopPropagation() supaya klik TIDAK ikut "naik" ke baris
+ *     (kalau tidak, popup detail juga ikut terbuka), lalu panggil onEdit/onDelete.
+ */
 export default function AdminActivityItem({ item, onDelete, onView, onEdit }) {
   return (
     <div className="group flex items-start gap-3 p-3 rounded-xl hover:bg-blue-50/30 dark:hover:bg-blue-900/10 transition relative cursor-pointer transition-colors" onClick={onView}>

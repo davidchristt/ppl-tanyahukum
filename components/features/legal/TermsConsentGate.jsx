@@ -10,11 +10,22 @@ import { requiresConsent, storedTermsStatus, saveTermsStatus } from "@/lib/clien
 // Akun lama (dibuat sebelum fitur ini) tidak melihatnya. createdAt diambil dari profil terbaru
 // (AppShell memuatnya dari server); selama belum ada, layar belum diputuskan.
 
+// Dua tab di layar persetujuan; "type" cocok dengan kunci di LEGAL_DOCS.
 const TABS = [
   { type: "terms", label: "Syarat dan Ketentuan" },
   { type: "privacy", label: "Kebijakan Privasi" },
 ];
 
+/**
+ * DocumentView — menampilkan versi Bahasa Indonesia sebuah dokumen legal (tanpa FAQ).
+ * Dipakai oleh: TermsConsentGate (file ini), sesuai tab yang dipilih.
+ * Props:
+ *  - type: "terms" atau "privacy".
+ * State: tidak ada.
+ * Alur:
+ *  1. Ambil LEGAL_DOCS[type].id (selalu bahasa Indonesia).
+ *  2. Tampilkan judul, tanggal berlaku, kotak ringkasan, lalu semua bab (tiap blok lewat <Block>).
+ */
 function DocumentView({ type }) {
   const doc = LEGAL_DOCS[type].id;
   return (
@@ -43,6 +54,17 @@ function DocumentView({ type }) {
   );
 }
 
+/**
+ * ConsentCheck — satu kotak centang (checkbox) persetujuan beserta teksnya.
+ * Dipakai oleh: TermsConsentGate (file ini), dua kali (S&K dan Kebijakan Privasi).
+ * Props:
+ *  - checked: sedang dicentang atau tidak.
+ *  - onChange: fungsi yang menerima true/false saat kotak diklik.
+ *  - label: teks pernyataan di samping kotak.
+ * State: tidak ada.
+ * Alur:
+ *  1. Render <input type="checkbox">; saat berubah, kirim e.target.checked ke onChange.
+ */
 function ConsentCheck({ checked, onChange, label }) {
   return (
     <label className="flex items-start gap-3 cursor-pointer select-none">
@@ -57,29 +79,62 @@ function ConsentCheck({ checked, onChange, label }) {
   );
 }
 
+/**
+ * TermsConsentGate — layar penuh yang memaksa akun baru menyetujui S&K dan Kebijakan Privasi.
+ * Dipakai oleh: components/layout/AppShell.jsx (hanya saat bukan mode admin).
+ * Props:
+ *  - user: data user login dari AppShell (butuh id, role, createdAt). null = belum login.
+ * State:
+ *  - open: true = layar persetujuan ditampilkan.
+ *  - tab: dokumen yang sedang dibaca, "terms" atau "privacy".
+ *  - agreed: status centang { terms: true/false, privacy: true/false }.
+ * Alur:
+ *  1. Setiap id/role/createdAt user berubah, tentukan apakah layar perlu dibuka.
+ *  2. Pengguna membaca dokumen lewat dua tab dan mencentang kedua kotak.
+ *  3. Klik "Setuju & Lanjutkan" → simpan status "accepted" di localStorage lalu tutup layar.
+ * Catatan: status disimpan per akun di localStorage lewat helper di lib/client/termsConsent.js
+ *   (requiresConsent, storedTermsStatus, saveTermsStatus). Tidak dikirim ke server.
+ */
 export default function TermsConsentGate({ user }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState("terms");
   const [agreed, setAgreed] = useState({ terms: false, privacy: false });
+  // useRef ke area dokumen yang bisa di-scroll, agar bisa digulir ke atas lewat kode.
   const scrollRef = useRef(null);
 
+  // Memutuskan apakah layar persetujuan dibuka.
+  // Dependensi [user?.id, user?.role, user?.createdAt]: hanya dicek ulang bila nilai-nilai ini berubah
+  // (bukan setiap objek user diganti), supaya tidak berjalan berlebihan.
   useEffect(() => {
+    // Tidak perlu layar jika: belum login, akun admin, atau status sudah tersimpan ("accepted"/"exempt").
     if (!user?.id || user.role === "ADMIN" || storedTermsStatus(user.id)) {
       setOpen(false);
       return;
     }
     if (!user.createdAt) return; // tunggu profil terbaru dari server
+    // Akun dibuat setelah tanggal batas → wajib setuju (buka layar).
+    // Akun lama → tandai "exempt" (dibebaskan) agar tidak dicek lagi.
     if (requiresConsent(user.createdAt)) setOpen(true);
     else saveTermsStatus(user.id, "exempt");
   }, [user?.id, user?.role, user?.createdAt]);
 
+  // Setiap tab berganti, gulir area dokumen kembali ke paling atas.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [tab]);
 
   if (!open) return null;
 
+  // Tombol lanjut hanya aktif jika KEDUA kotak dicentang.
   const canContinue = agreed.terms && agreed.privacy;
+  /**
+   * accept — menyimpan persetujuan dan menutup layar.
+   * Dipakai oleh: tombol "Setuju & Lanjutkan".
+   * Alur:
+   *  1. Jika belum mencentang keduanya → berhenti.
+   *  2. saveTermsStatus(user.id, "accepted") → simpan di localStorage & kirim event "terms-change".
+   *  3. Tutup layar (open = false).
+   */
   const accept = () => {
     if (!canContinue) return;
     saveTermsStatus(user.id, "accepted");
@@ -132,6 +187,7 @@ export default function TermsConsentGate({ user }) {
         </div>
 
         <div className="px-6 py-5 border-t border-gray-100 dark:border-slate-800 space-y-3 bg-gray-50/60 dark:bg-slate-900">
+          {/* setAgreed((a) => ({ ...a, terms: v })): salin status lama (a), lalu ubah satu kunci saja. */}
           <ConsentCheck
             checked={agreed.terms}
             onChange={(v) => setAgreed((a) => ({ ...a, terms: v }))}

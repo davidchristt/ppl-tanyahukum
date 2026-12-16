@@ -1,4 +1,9 @@
 "use client";
+// File ini berisi Sidebar: menu samping untuk pengguna biasa (Obrolan Baru, Dashboard, Pusat Data),
+// daftar riwayat obrolan (hanya di halaman /chatbot), kartu profil, dan notifikasi kecil (toast).
+// Komponen kecil di file ini: MenuItem (tombol menu) dan ChatItem (satu baris riwayat + menu titik tiga).
+// Sidebar berkomunikasi dengan komponen lain lewat event window: "auth-change", "refresh-chats",
+// "load-conversation", dan "storage".
 
 import { useRouter, usePathname } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
@@ -13,6 +18,11 @@ import {
 } from "@/lib/client/chat";
 
 /* ===== MENU ===== */
+// Daftar menu sidebar.
+//  - action "new_chat": bukan pindah halaman, tapi memulai obrolan baru.
+//  - path: alamat halaman tujuan.
+//  - restricted: true = hanya bisa diklik jika sudah login.
+//  - tour: penanda data-tour untuk fitur tur panduan (onboarding).
 const MENU = [
   {
     label: "Obrolan Baru",
@@ -36,6 +46,26 @@ const MENU = [
   },
 ];
 
+/**
+ * Sidebar — menu samping pengguna biasa, termasuk riwayat obrolan di halaman chatbot.
+ * Dipakai oleh: app/(chat)/chatbot/page.js, app/(dashboard)/dashboard/page.js,
+ *   app/(data)/pusat-data/page.js (lewat prop sidebar di AppShell), dan app/profile/page.js (langsung).
+ * Props:
+ *  - isOpen: true = sidebar lebar, false = ciut (hanya ikon).
+ *  - setIsOpen: fungsi untuk melebarkan/menciutkan sidebar.
+ *  - onOpenProfile: fungsi untuk membuka modal profil. Diberikan AppShell lewat React.cloneElement
+ *    (AppShell juga mengirim "user", tetapi Sidebar membaca user sendiri dari localStorage).
+ * State:
+ *  - chatHistory: daftar obrolan milik user (dari server).
+ *  - user: data user dari localStorage (null = belum login).
+ *  - toasts: daftar notifikasi kecil di pojok kanan atas, tiap item { id, message, type }.
+ * Alur:
+ *  1. Baca user dari localStorage (diperbarui saat event "auth-change").
+ *  2. Jika di /chatbot dan sudah login → ambil riwayat obrolan; muat ulang saat event
+ *     "refresh-chats", "load-conversation", atau "storage".
+ *  3. Klik menu → obrolan baru atau pindah halaman.
+ *  4. Ganti nama / hapus obrolan → panggil API, tampilkan toast, kirim "refresh-chats".
+ */
 export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -44,11 +74,23 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   const [user, setUser] = useState(null);
   const [toasts, setToasts] = useState([]);
 
+  // Id obrolan yang sedang dibuka, dibaca langsung dari localStorage setiap render.
+  // Pengecekan typeof window: saat render di server, window/localStorage belum ada.
   const activeChatIdFromStorage =
     typeof window !== "undefined"
       ? localStorage.getItem("active_conversation_id")
       : null;
 
+  /**
+   * addToast — menampilkan notifikasi kecil selama 3 detik.
+   * Dipakai oleh: handleRename dan handleDelete (file ini).
+   * Alur:
+   *  1. Buat id unik dari waktu sekarang (Date.now()).
+   *  2. Tambahkan toast ke daftar.
+   *  3. Setelah 3000 ms (setTimeout), hapus toast dengan id tersebut.
+   * Catatan: setToasts((prev) => ...) memakai bentuk "prev" agar selalu mengubah daftar TERBARU,
+   *   bukan salinan lama (penting karena penghapusan terjadi 3 detik kemudian).
+   */
   const addToast = (message, type = "success") => {
     const id = Date.now();
     setToasts((prev) => [...prev, { id, message, type }]);
@@ -57,7 +99,14 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
     }, 3000);
   };
 
+  // Jalan sekali saat tampil: baca user, lalu baca ulang setiap event "auth-change" (login/logout/update profil).
   useEffect(() => {
+    /**
+     * loadUser — membaca data user dari localStorage ke state.
+     * Dipakai oleh: efek ini dan pendengar event "auth-change".
+     * Alur:
+     *  1. Ambil "user" dari localStorage; ubah JSON → objek, atau null jika kosong.
+     */
     const loadUser = () => {
       const stored = localStorage.getItem("user");
       setUser(stored ? JSON.parse(stored) : null);
@@ -70,9 +119,18 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   // ==============================
   // LOAD HISTORY
   // ==============================
+  // Dependensi [pathname, user]: efek dijalankan ulang setiap halaman berganti atau user berubah.
   useEffect(() => {
+    // Riwayat hanya dimuat di halaman /chatbot dan jika sudah login.
     if (pathname !== "/chatbot" || !user) return;
 
+    /**
+     * load — mengambil daftar obrolan user dari server.
+     * Dipakai oleh: efek ini dan pendengar event "storage", "refresh-chats", "load-conversation".
+     * Alur:
+     *  1. Panggil getConversations(user.id) (lib/client/chat.js) → GET /api/chat?userId=...&type=list.
+     *  2. Simpan hasilnya (array obrolan, tiap item punya id & title) ke chatHistory.
+     */
     const load = async () => {
       try {
         const chats = await getConversations(user.id);
@@ -83,9 +141,12 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
     };
 
     load();
+    // "storage" = localStorage diubah dari tab lain; "refresh-chats" = daftar obrolan berubah
+    // (mis. setelah kirim pesan di ChatArea); "load-conversation" = obrolan aktif berganti.
     window.addEventListener("storage", load);
     window.addEventListener("refresh-chats", load);
     window.addEventListener("load-conversation", load);
+    // Cleanup: lepas pendengar lama sebelum efek dijalankan ulang / saat Sidebar hilang.
     return () => {
       window.removeEventListener("storage", load);
       window.removeEventListener("refresh-chats", load);
@@ -96,6 +157,16 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   // ==============================
   // MENU CLICK
   // ==============================
+  /**
+   * handleMenuClick — menangani klik pada salah satu tombol MENU.
+   * Dipakai oleh: MenuItem (lewat prop onClick) di JSX Sidebar.
+   * Alur:
+   *  1. Jika menu khusus login dan user belum login → abaikan.
+   *  2. Jika "Obrolan Baru": hapus obrolan aktif (createNewConversation), kirim event
+   *     "load-conversation" agar ChatArea kosong, lalu buka /chatbot.
+   *  3. Selain itu: pindah ke item.path.
+   * Catatan: createNewConversation sendiri sudah mengirim "load-conversation", jadi event ini terkirim dua kali (tidak berbahaya).
+   */
   const handleMenuClick = (item) => {
     if (item.restricted && !user) return;
 
@@ -112,6 +183,15 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   // ==============================
   // RENAME (called by ChatItem with new title)
   // ==============================
+  /**
+   * handleRename — mengganti judul sebuah obrolan.
+   * Dipakai oleh: ChatItem (prop onRename) setelah pengguna menekan Simpan/Enter.
+   * Alur:
+   *  1. Abaikan jika judul kosong.
+   *  2. Panggil renameChat (lib/client/chat.js) → PATCH /api/chat, body { chatId, title }.
+   *  3. Tampilkan toast sukses dan kirim "refresh-chats" agar daftar dimuat ulang.
+   *  4. Jika gagal → toast error.
+   */
   const handleRename = async (id, newTitle) => {
     if (!newTitle || !newTitle.trim()) return;
     try {
@@ -126,11 +206,22 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
   // ==============================
   // DELETE (called by ChatItem after confirmation)
   // ==============================
+  /**
+   * handleDelete — menghapus satu obrolan.
+   * Dipakai oleh: ChatItem (prop onDelete) setelah pengguna mengonfirmasi hapus.
+   * Alur:
+   *  1. Panggil deleteChat (lib/client/chat.js) → DELETE /api/chat?chatId=...
+   *  2. Tampilkan toast sukses.
+   *  3. Jika obrolan yang dihapus sedang dibuka → hapus id aktif di localStorage dan kirim
+   *     "load-conversation" agar layar chat dikosongkan.
+   *  4. Kirim "refresh-chats" agar daftar riwayat dimuat ulang.
+   */
   const handleDelete = async (id) => {
     try {
       await deleteChat(id);
       addToast("Obrolan berhasil dihapus");
 
+      // Cek apakah obrolan yang dihapus adalah obrolan yang sedang dibuka.
       const activeId = localStorage.getItem("active_conversation_id");
       if (activeId === id) {
         localStorage.removeItem("active_conversation_id");
@@ -227,6 +318,7 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
                   </p>
                 ) : (
                   chatHistory.map((chat) => (
+                    // Klik item: simpan id sebagai obrolan aktif, lalu kirim "load-conversation" agar ChatArea memuat isinya.
                     <ChatItem
                       key={chat.id}
                       text={chat.title}
@@ -298,6 +390,21 @@ export default function Sidebar({ isOpen, setIsOpen, onOpenProfile }) {
 }
 
 /* ===== MENU ITEM ===== */
+/**
+ * MenuItem — satu tombol menu di Sidebar.
+ * Dipakai oleh: Sidebar (file ini), satu kali untuk setiap item MENU.
+ * Props:
+ *  - icon: alamat gambar ikon.
+ *  - label: teks menu (hanya tampil saat sidebar lebar).
+ *  - isOpen: sidebar sedang lebar atau tidak.
+ *  - onClick: fungsi saat tombol diklik.
+ *  - disabled: true jika menu butuh login dan user belum login (tombol abu-abu + tooltip "Perlu Masuk").
+ *  - tour: nilai data-tour untuk tur panduan.
+ * State: tidak ada.
+ * Alur:
+ *  1. Render tombol (gaya berbeda saat disabled).
+ *  2. Jika disabled, tampilkan tooltip "Perlu Masuk" saat kursor di atasnya.
+ */
 function MenuItem({ icon, label, isOpen, onClick, disabled, tour }) {
   return (
     <div data-tour={tour} className="relative group">
@@ -333,13 +440,44 @@ function MenuItem({ icon, label, isOpen, onClick, disabled, tour }) {
 }
 
 /* ===== CHAT ITEM ===== */
+/**
+ * ChatItem — satu baris riwayat obrolan, dengan menu titik tiga (Ganti Nama / Hapus Obrolan).
+ * Dipakai oleh: Sidebar (file ini), satu kali untuk setiap obrolan di chatHistory.
+ * Props:
+ *  - text: judul obrolan.
+ *  - onClick: fungsi saat baris diklik (membuka obrolan).
+ *  - onRename: fungsi (judulBaru) untuk menyimpan judul baru.
+ *  - onDelete: fungsi untuk menghapus obrolan.
+ *  - isActive: true jika obrolan ini sedang dibuka (diberi warna biru).
+ * State:
+ *  - menuPos: posisi {top, left} menu dropdown di layar; null = menu tertutup.
+ *  - showRename: true = modal ganti nama terbuka.
+ *  - showDeleteConfirm: true = modal konfirmasi hapus terbuka.
+ *  - renameValue: isi kotak teks ganti nama.
+ * Alur:
+ *  1. Klik "•••" → hitung posisi tombol, buka dropdown di posisi itu.
+ *  2. Pilih "Ganti Nama" → modal ganti nama; "Hapus Obrolan" → modal konfirmasi.
+ *  3. Tombol Escape menutup semuanya.
+ * Catatan: dropdown & modal dirender dengan createPortal ke document.body. Alasannya, daftar
+ *   riwayat punya overflow (bisa di-scroll) sehingga menu yang ditaruh di dalamnya akan terpotong.
+ */
 function ChatItem({ text, onClick, onRename, onDelete, isActive }) {
   const [menuPos, setMenuPos] = useState(null);
   const [showRename, setShowRename] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  // useRef = "penunjuk" ke elemen tombol "•••" di layar, agar posisinya bisa diukur.
+  // Mengubah ref tidak membuat komponen render ulang.
   const btnRef = useRef(null);
 
+  /**
+   * openMenu — membuka/menutup dropdown menu titik tiga.
+   * Dipakai oleh: tombol "•••" (onClick).
+   * Alur:
+   *  1. stopPropagation: cegah klik "tembus" ke baris obrolan (yang akan membuka obrolan).
+   *  2. Jika menu sudah terbuka → tutup.
+   *  3. Jika belum → ukur posisi tombol (getBoundingClientRect) dan buka menu 8px di kanannya.
+   */
   const openMenu = (e) => {
     e.stopPropagation();
     if (menuPos) {
@@ -350,11 +488,25 @@ function ChatItem({ text, onClick, onRename, onDelete, isActive }) {
     setMenuPos({ top: rect.top, left: rect.right + 8 });
   };
 
+  /**
+   * closeMenu — menutup dropdown menu titik tiga.
+   * Dipakai oleh: latar transparan dropdown, tombol menu, dan onKey (Escape).
+   * Alur:
+   *  1. Set menuPos ke null.
+   */
   const closeMenu = () => setMenuPos(null);
 
   // Close on Escape key
+  // Pendengar keyboard hanya dipasang saat ada menu/modal yang terbuka.
+  // Dependensi [menuPos, showRename, showDeleteConfirm]: dicek ulang setiap salah satunya berubah.
   useEffect(() => {
     if (!menuPos && !showRename && !showDeleteConfirm) return;
+    /**
+     * onKey — menutup menu & modal saat tombol Escape ditekan.
+     * Dipakai oleh: pendengar event "keydown" di window (efek ini).
+     * Alur:
+     *  1. Jika tombol = "Escape" → tutup dropdown, modal ganti nama, dan modal hapus.
+     */
     const onKey = (e) => {
       if (e.key === "Escape") {
         closeMenu();
@@ -366,6 +518,13 @@ function ChatItem({ text, onClick, onRename, onDelete, isActive }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [menuPos, showRename, showDeleteConfirm]);
 
+  /**
+   * handleRenameSubmit — menyimpan judul baru dari modal ganti nama.
+   * Dipakai oleh: tombol "Simpan" dan tombol Enter di kotak teks ganti nama.
+   * Alur:
+   *  1. Rapikan spasi (trim); jika kosong, berhenti.
+   *  2. Panggil onRename (→ handleRename di Sidebar) lalu tutup modal.
+   */
   const handleRenameSubmit = (e) => {
     e.stopPropagation();
     const trimmed = renameValue.trim();
@@ -374,6 +533,12 @@ function ChatItem({ text, onClick, onRename, onDelete, isActive }) {
     setShowRename(false);
   };
 
+  /**
+   * handleDeleteConfirm — menjalankan penghapusan setelah pengguna klik "Hapus".
+   * Dipakai oleh: tombol "Hapus" di modal konfirmasi.
+   * Alur:
+   *  1. Panggil onDelete (→ handleDelete di Sidebar) lalu tutup modal.
+   */
   const handleDeleteConfirm = (e) => {
     e.stopPropagation();
     onDelete();
@@ -405,6 +570,7 @@ function ChatItem({ text, onClick, onRename, onDelete, isActive }) {
       </div>
 
       {/* PORTAL DROPDOWN */}
+      {/* createPortal(isi, document.body): isi dirender di <body>. Lapisan "fixed inset-0" pertama adalah latar transparan: klik di luar menu = tutup menu. */}
       {menuPos && typeof document !== "undefined" && createPortal(
         <>
           <div className="fixed inset-0 z-[9998]" onClick={closeMenu} />

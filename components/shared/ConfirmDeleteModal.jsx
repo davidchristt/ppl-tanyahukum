@@ -1,13 +1,35 @@
 "use client";
 
+// File ini berisi modal (jendela pop-up) konfirmasi hapus yang bisa dipakai ulang.
+// Contoh: "Yakin ingin menghapus foto profil?" dengan tombol Batal / Ya, Hapus.
+
 import { createPortal } from "react-dom";
 
+/**
+ * ConfirmDeleteModal — pop-up konfirmasi sebelum menghapus sesuatu.
+ * Dipakai oleh: components/features/profile/ProfileCard.jsx dan components/admin/profile/AdminProfileCard.jsx.
+ * Props:
+ *  - isOpen: true = modal ditampilkan, false = tidak dirender sama sekali.
+ *  - onClose: fungsi saat pengguna membatalkan (klik Batal atau klik latar gelap).
+ *  - onConfirm: fungsi saat pengguna klik "Ya, Hapus".
+ *  - title: judul modal (opsional, default "Hapus Item?").
+ *  - message: teks penjelasan (opsional, ada teks default).
+ *  - isProcessing: true saat proses hapus sedang berjalan → tombol dinonaktifkan & muncul spinner.
+ * State: tidak ada (semua dikendalikan dari luar lewat props).
+ * Alur:
+ *  1. Jika isOpen false, kembalikan null (tidak menampilkan apa-apa).
+ *  2. Susun tampilan modal.
+ *  3. Tampilkan lewat createPortal langsung ke <body>.
+ * Catatan: createPortal membuat modal "dipindah" ke <body>, sehingga tidak terpotong oleh
+ * elemen induk yang punya overflow/z-index sendiri.
+ */
 export default function ConfirmDeleteModal({ isOpen, onClose, onConfirm, title, message, isProcessing }) {
   if (!isOpen) return null;
 
   const modalContent = (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
-      <div 
+      {/* Latar gelap di belakang modal. Klik di sini = batal, kecuali sedang memproses. */}
+      <div
         className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm animate-fadeIn" 
         onClick={!isProcessing ? onClose : undefined} 
       />
@@ -49,5 +71,6 @@ export default function ConfirmDeleteModal({ isOpen, onClose, onConfirm, title, 
     </div>
   );
 
+  // createPortal: render modalContent di dalam document.body, bukan di posisi komponen ini.
   return createPortal(modalContent, document.body);
 }

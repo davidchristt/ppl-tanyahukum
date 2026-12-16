@@ -1,4 +1,7 @@
 "use client";
+// File ini berisi RegisterForm: formulir pendaftaran akun baru (email + kata sandi)
+// dan tombol "Sign up with Google". Daftar biasa → pengguna diarahkan ke formulir login;
+// daftar lewat Google → langsung masuk dan dipindah ke /chatbot.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -6,7 +9,25 @@ import { useRouter } from "next/navigation";
 import { registerUser, loginWithGoogle } from "@/lib/client/auth";
 import { useGoogleSignIn } from "@/lib/client/useGoogleSignIn";
 
+/**
+ * RegisterForm — formulir untuk membuat akun baru.
+ * Dipakai oleh: components/features/auth/AuthModal.jsx (saat mode === "register", dengan isModal={true}).
+ * Props:
+ *  - onClose: fungsi untuk menutup modal (dipakai setelah daftar lewat Google berhasil).
+ *  - onSwitchToLogin: pindah ke formulir login (dipanggil setelah daftar berhasil atau saat klik "Masuk").
+ *  - isModal: true = hanya isi formulir; false = dibungkus latar satu layar penuh.
+ * State:
+ *  - showPassword: true = kata sandi terlihat sebagai teks biasa.
+ *  - email, password: isi kolom input.
+ *  - loading: true selama menunggu balasan server.
+ *  - error: pesan kesalahan yang ditampilkan ("" = tidak ada).
+ * Alur:
+ *  1. Pengguna mengisi email & kata sandi lalu klik "Daftar Sekarang" → handleSubmit.
+ *  2. Bila sukses, formulir berganti ke login agar pengguna masuk dengan akun barunya.
+ *  3. Alternatif: tombol Google → handleGoogleCallback (langsung login).
+ */
 export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false }) {
+  // useRouter = alat Next.js untuk pindah halaman lewat kode.
   const router = useRouter();
 
   const [showPassword, setShowPassword] = useState(false);
@@ -16,10 +37,30 @@ export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  /**
+   * togglePassword — menampilkan / menyembunyikan isi kolom kata sandi.
+   * Dipakai oleh: tombol ikon mata di samping kolom kata sandi.
+   * Alur:
+   *  1. Balik nilai showPassword (true ↔ false).
+   */
   const togglePassword = () => {
     setShowPassword(!showPassword);
   };
 
+  /**
+   * handleGoogleCallback — mendaftar/masuk memakai akun Google.
+   * Dipakai oleh: hook useGoogleSignIn (lib/client/useGoogleSignIn.js) setelah pengguna memilih akun Google.
+   * API: loginWithGoogle → POST /api/auth/google, body { credentialToken },
+   *   balasan { message, user: { id, email, tier, promptLimit, authProvider, role, name, avatarUrl } } + cookie "token".
+   *   Server otomatis membuat akun baru bila email Google belum terdaftar.
+   * Alur:
+   *  1. Kirim token Google ke server.
+   *  2. Simpan data user ke localStorage dengan kunci "user".
+   *  3. Kirim event "auth-change", tutup modal, lalu pindah ke /chatbot.
+   *  4. Jika gagal, tampilkan pesan error.
+   * Catatan: berbeda dengan LoginForm, di sini data.user disimpan apa adanya (field `name`,
+   *   bukan `nama`), dan tidak ada pengecekan role ADMIN.
+   */
   const handleGoogleCallback = async (response) => {
     try {
       const data = await loginWithGoogle({
@@ -38,11 +79,26 @@ export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false
     }
   };
 
+  // Memuat skrip Google dan menggambar tombolnya di <div id="google-btn">.
+  // text: "signup_with" membuat tulisan tombolnya "Sign up with Google".
   useGoogleSignIn({
     onCredential: handleGoogleCallback,
     buttonOptions: { text: "signup_with" },
   });
 
+  /**
+   * handleSubmit — mendaftarkan akun baru dengan email dan kata sandi.
+   * Dipakai oleh: tombol "Daftar Sekarang" (onClick).
+   * API: registerUser → POST /api/auth/register, body { email, password },
+   *   balasan sukses { message: "Registrasi berhasil" } (status 201);
+   *   gagal { error } mis. email sudah dipakai / kata sandi kurang dari 8 karakter.
+   * Alur:
+   *  1. Cek kolom wajib; jika kosong tampilkan error dan berhenti.
+   *  2. Nyalakan loading, hapus error lama, kirim permintaan daftar.
+   *  3. Jika sukses, panggil onSwitchToLogin agar pengguna langsung bisa masuk.
+   *  4. Jika gagal, tampilkan pesan error dari server. Loading dimatikan di finally.
+   * Catatan: daftar biasa TIDAK otomatis login; pengguna tetap harus mengisi formulir login.
+   */
   const handleSubmit = async () => {
     if (!email || !password) {
       setError("Email dan kata sandi wajib diisi");
@@ -62,6 +118,7 @@ export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false
     }
   };
 
+  // Isi formulir disimpan di variabel agar bisa dipakai di mode modal maupun halaman penuh.
   const formContent = (
     <>
       <div className="mb-8">
@@ -155,6 +212,7 @@ export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false
         </div>
 
         {/* GOOGLE */}
+        {/* Div kosong ini diisi otomatis oleh skrip Google (lewat useGoogleSignIn). */}
         <div className="w-full flex justify-center py-1">
           <div id="google-btn"></div>
         </div>
@@ -174,6 +232,7 @@ export default function RegisterForm({ onClose, onSwitchToLogin, isModal = false
     </>
   );
 
+  // Bukan modal → bungkus dengan latar satu layar penuh. Modal → kembalikan isinya saja.
   if (!isModal) {
     return (
       <div className="min-h-screen bg-[#e6eef8] dark:bg-[#0b1120] flex items-center justify-center p-4 transition-colors duration-500">

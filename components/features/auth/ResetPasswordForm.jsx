@@ -1,14 +1,35 @@
 "use client";
+// File ini berisi ResetPasswordForm: formulir untuk membuat kata sandi baru.
+// Pengguna sampai ke sini lewat link di email "lupa kata sandi" (/reset-password?token=...).
+// Token di URL itulah bukti bahwa pengguna memang pemilik email tersebut.
 
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { resetPassword } from "@/lib/client/auth";
 
+/**
+ * ResetPasswordForm — formulir mengganti kata sandi memakai token dari link email.
+ * Dipakai oleh: app/(auth)/reset-password/page.jsx (dibungkus <Suspense>).
+ * Props: tidak ada. Data token dibaca langsung dari alamat URL.
+ * State:
+ *  - password, confirmPassword: isi kolom kata sandi baru dan konfirmasinya.
+ *  - showPassword, showConfirmPassword: true = kolom terkait ditampilkan sebagai teks biasa.
+ *  - loading: true selama menunggu balasan server.
+ *  - error: pesan kesalahan ("" = tidak ada).
+ *  - success: true setelah kata sandi berhasil diganti (tampilan berganti ke layar sukses).
+ * Alur:
+ *  1. Ambil `token` (dan `email` bila ada) dari URL. Jika token tidak ada, langsung tampilkan error.
+ *  2. Pengguna mengisi kata sandi baru 2 kali lalu klik "Ubah Password" → handleSubmit.
+ *  3. Bila sukses, tampilkan layar sukses dan otomatis pindah ke /chatbot?auth=login setelah 3 detik.
+ */
 export default function ResetPasswordForm() {
   const router = useRouter();
+  // useSearchParams = membaca bagian "?kunci=nilai" dari URL. Contoh: ?token=abc → get("token") = "abc".
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
   const emailParam = searchParams.get("email"); // Fallback if passed in URL
+  // Catatan: link dari server (app/api/auth/forgot-password) saat ini hanya berisi ?token=,
+  // jadi emailParam biasanya null dan kolom email menampilkan "User Account".
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -19,12 +40,26 @@ export default function ResetPasswordForm() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
 
+  // Jalan setiap nilai `token` berubah: jika URL tidak membawa token, beri tahu pengguna sejak awal.
   useEffect(() => {
     if (!token) {
       setError("Token tidak ditemukan. Link reset tidak valid.");
     }
   }, [token]);
 
+  /**
+   * handleSubmit — memvalidasi kata sandi baru lalu mengirimnya ke server.
+   * Dipakai oleh: tombol "Ubah Password" (onClick).
+   * API: resetPassword → POST /api/auth/reset-password, body { token, newPassword },
+   *   balasan sukses { message: "Password berhasil diubah. Silakan login kembali." };
+   *   gagal { error } mis. "Token tidak valid atau sudah kedaluwarsa" (token berlaku 1 jam, sekali pakai).
+   * Alur:
+   *  1. Cegah reload halaman bawaan form (bila ada event).
+   *  2. Cek token ada, kata sandi minimal 8 karakter, dan kedua kolom sama persis.
+   *  3. Nyalakan loading lalu kirim ke server.
+   *  4. Sukses → success = true dan pasang timer 3 detik untuk pindah ke /chatbot?auth=login.
+   *  5. Gagal → tampilkan error. Loading dimatikan di finally.
+   */
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
 
@@ -51,6 +86,7 @@ export default function ResetPasswordForm() {
       setSuccess(true);
       
       // Auto redirect after 3 seconds
+      // setTimeout = jalankan fungsi sekali setelah jeda (3000 ms = 3 detik).
       setTimeout(() => {
         router.push("/chatbot?auth=login");
       }, 3000);
@@ -61,6 +97,7 @@ export default function ResetPasswordForm() {
     }
   };
 
+  // Jika sudah sukses, tampilkan layar "Password Berhasil Diubah!" sebagai ganti formulir.
   if (success) {
     return (
       <div className="w-full max-w-md bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl p-10 rounded-[2.5rem] shadow-[0_32px_64px_-12px_rgba(0,0,0,0.3)] border border-white/20 dark:border-slate-800/50 text-center animate-in fade-in zoom-in-95 duration-500 transition-all">
@@ -173,6 +210,7 @@ export default function ResetPasswordForm() {
         )}
 
         {/* Submit Button */}
+        {/* Tombol dinonaktifkan saat loading atau bila URL tidak membawa token. */}
         <button
           onClick={handleSubmit}
           disabled={loading || !token}

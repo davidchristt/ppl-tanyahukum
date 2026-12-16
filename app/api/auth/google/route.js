@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/auth/google
+// Method  : POST (login / daftar memakai akun Google)
+// Ringkasan: menerima token dari tombol "Sign in with Google", memeriksanya ke Google,
+//            membuat akun bila belum ada, lalu memasang cookie login "token" (JWT).
+// =====================================================================
 import { NextResponse } from 'next/server';
 import { OAuth2Client } from 'google-auth-library';
 import prisma from '@/lib/prisma';
@@ -6,6 +12,25 @@ import { rateLimit, getClientIp } from '@/lib/rateLimit';
 // Inisialisasi Google Client menggunakan ID dari .env
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
+/**
+ * [POST /api/auth/google] — login atau registrasi otomatis dengan akun Google.
+ * Dipanggil oleh: lib/client/auth.js → loginWithGoogle() (dipakai
+ *   components/features/auth/LoginForm.jsx dan RegisterForm.jsx).
+ * Input (body JSON): { credentialToken } — ID token yang diberikan Google ke browser.
+ * Alur:
+ *  1. Rate limit: maks. 10 percobaan per menit per IP → 429.
+ *  2. GOOGLE_CLIENT_ID wajib ada di .env → 500 bila tidak (demi keamanan).
+ *  3. credentialToken wajib ada → 400.
+ *  4. client.verifyIdToken memeriksa ke Google bahwa token asli dan memang untuk aplikasi kita.
+ *  5. Ambil email/nama/foto dari token; email kosong → 400; email belum diverifikasi Google → 403.
+ *  6. Cari User berdasarkan email; bila belum ada → buat User baru (authProvider "GOOGLE",
+ *     tanpa password). Bila sudah ada (termasuk akun email/password), akun itu yang dipakai.
+ *  7. Buat token JWT (berlaku 7 hari) dan simpan di cookie httpOnly "token".
+ * Balasan: 200 { message, user: { id, email, tier, promptLimit, authProvider, role, name, avatarUrl } }
+ *   + cookie; 400 / 403 / 429 / 500 { error }; 401 { error } bila token Google tidak valid / error lain.
+ * Keamanan: token diverifikasi ke Google dengan audience = GOOGLE_CLIENT_ID; cookie httpOnly
+ *   (tidak bisa dibaca JavaScript di browser, sehingga lebih aman dari pencurian lewat XSS).
+ */
 export async function POST(request) {
   try {
     if (!rateLimit(getClientIp(request), 10, 'google-login')) {
@@ -69,6 +94,7 @@ export async function POST(request) {
     }
 
     // 5. Buat JWT (Sama seperti login biasa)
+    // createToken (lib/auth.js) membuat JWT: "kartu identitas" digital bertanda tangan JWT_SECRET
     const { createToken } = await import('@/lib/auth');
     const token = await createToken({
       userId: user.id,
@@ -92,6 +118,8 @@ export async function POST(request) {
       }
     }, { status: 200 });
 
+    // Simpan JWT di cookie: httpOnly = tidak bisa dibaca JS browser; secure = hanya lewat HTTPS saat production;
+    // sameSite 'lax' = cookie tidak ikut terkirim pada kebanyakan request dari situs lain
     response.cookies.set('token', token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

@@ -1,10 +1,36 @@
+// AdminUserList.jsx — isi utama halaman admin "Kelola Pengguna" (URL "/admin/manage-user").
+// Pola CRUD List/Item/Modal: file ini = List (ambil data, filter, paginasi, panggil API),
+// AdminUserItem = satu baris tabel, AdminUserModal = form tambah/edit user.
+// API yang dipakai: /api/admin/users (GET, POST) dan /api/admin/users/{id} (PATCH, DELETE).
+// Tidak punya "use client" sendiri, tetapi berjalan di browser karena di-import oleh page.js yang "use client".
 import { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import AdminUserItem from "./AdminUserItem";
 import AdminUserModal from "./AdminUserModal";
 
+// Jumlah user yang ditampilkan per halaman tabel.
 const ITEMS_PER_PAGE = 10;
 
+/**
+ * [AdminUserList] — Tabel pengguna dengan pencarian, filter role/tier, paginasi, dan CRUD.
+ * Dipakai oleh: app/admin/manage-user/page.js (URL "/admin/manage-user").
+ * Props: tidak ada (data diambil sendiri dari API).
+ * State:
+ *  - data: semua user dari server.
+ *  - isModalOpen: true = popup AdminUserModal (tambah/edit) terbuka.
+ *  - editingItem: user yang sedang diedit; null = mode tambah user baru.
+ *  - isLoading: true selama daftar user diambil.
+ *  - mounted: true setelah tampil di browser (syarat aman createPortal ke document.body).
+ *  - searchQuery: teks pencarian nama/email.
+ *  - roleFilter: "ALL" | "ADMIN" | "USER".
+ *  - tierFilter: "ALL" | "FREE" | "PRO".
+ *  - currentPage: nomor halaman tabel yang sedang dilihat (mulai dari 1).
+ *  - userToDelete: user yang menunggu konfirmasi hapus (null = popup tertutup).
+ * Alur:
+ *  1. Saat muncul → fetchUsers.
+ *  2. data → disaring (filteredData) → dipotong per 10 (paginatedData) → dirender sebagai AdminUserItem.
+ *  3. Tambah/Edit → AdminUserModal → handleSave. Hapus → popup konfirmasi → executeDelete.
+ */
 export default function AdminUserList() {
   const [data, setData] = useState([]); 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -19,12 +45,24 @@ export default function AdminUserList() {
   
   const [userToDelete, setUserToDelete] = useState(null);
 
+  // Jalan sekali saat komponen muncul ([]): tandai mounted lalu ambil data user.
   useEffect(() => {
     setMounted(true);
     fetchUsers();
     return () => setMounted(false);
   }, []);
 
+  /**
+   * [fetchUsers] — (READ) Mengambil daftar semua user dari server.
+   * Dipakai oleh: useEffect awal dan handleSave (memuat ulang setelah tambah/edit).
+   * Alur:
+   *  1. Baca id & role admin dari localStorage untuk header (Authorization, x-user-id, x-user-role).
+   *  2. GET /api/admin/users (tanpa body), cache: 'no-store', credentials: 'include' (cookie ikut).
+   *  3. Balasan: array user { id, name, email, role, tier, promptLimit, remainingQuota, lastActive, createdAt, ... }.
+   *  4. Simpan ke state data; finally matikan isLoading.
+   * Catatan: izin admin dicek server dari cookie "token" (middleware.js + requireAdmin),
+   *  bukan dari header x-user-id / x-user-role ini.
+   */
   const fetchUsers = async () => {
     setIsLoading(true);
     try {
@@ -60,6 +98,14 @@ export default function AdminUserList() {
     }
   };
 
+  /**
+   * [executeDelete] — (DELETE) Menghapus user yang dipilih setelah admin klik "Ya, Hapus Akun".
+   * Dipakai oleh: tombol "Ya, Hapus Akun" di popup konfirmasi (file ini).
+   * Alur:
+   *  1. Simpan salinan data lama, lalu langsung buang user dari tabel (optimistic update) dan tutup popup.
+   *  2. DELETE /api/admin/users/{id} (tanpa body).
+   *  3. Jika server gagal (mis. 400 "Tidak bisa menghapus akun Anda sendiri") → kembalikan data lama.
+   */
   const executeDelete = async () => {
     if (!userToDelete) return;
     const id = userToDelete.id;
@@ -80,11 +126,28 @@ export default function AdminUserList() {
     }
   };
 
+  /**
+   * [handleEdit] — Membuka popup AdminUserModal dalam mode edit untuk user tertentu.
+   * Dipakai oleh: AdminUserItem (prop onEdit).
+   */
   const handleEdit = (item) => {
     setEditingItem(item);
     setIsModalOpen(true);
   };
 
+  /**
+   * [handleSave] — (CREATE / UPDATE) Menyimpan user baru atau perubahan user ke server.
+   * Dipakai oleh: AdminUserModal (prop onSave).
+   * Alur:
+   *  1. Susun payload { name, email, role, tier, promptLimit (diubah ke angka) } + password bila diisi.
+   *  2. Ada editingItem → PATCH /api/admin/users/{id}; tidak ada → POST /api/admin/users.
+   *  3. Balasan sukses: objek user (200 untuk PATCH, 201 untuk POST). Gagal: { error: "pesan" }.
+   *  4. Jika ok → muat ulang tabel (fetchUsers) lalu tutup popup.
+   *  5. Jika gagal → lempar Error (throw) agar AdminUserModal bisa menampilkan pesannya;
+   *     baris handleCloseModal() di akhir tidak sempat dijalankan, jadi popup tetap terbuka.
+   * Catatan: route PATCH saat ini tidak menyimpan field "password", jadi mengisi password baru
+   *  saat MENGEDIT user kemungkinan tidak berpengaruh. Password hanya dipakai saat POST (user baru).
+   */
   const handleSave = async (savedItem) => {
     const userDataString = localStorage.getItem("user");
     const userId = userDataString ? JSON.parse(userDataString).id : "";
@@ -125,12 +188,19 @@ export default function AdminUserList() {
     handleCloseModal();
   };
 
+  /**
+   * [handleCloseModal] — Menutup popup tambah/edit dan mengosongkan user yang sedang diedit.
+   * Dipakai oleh: AdminUserModal (prop onClose) dan handleSave setelah berhasil.
+   */
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setEditingItem(null);
   };
 
   // Advanced Filtering
+  // useMemo: hasil saringan hanya dihitung ulang bila data / kata kunci / filter berubah.
+  // Sebuah user lolos bila: email atau nama mengandung kata kunci (tanpa peduli huruf besar/kecil)
+  // DAN role cocok (atau "ALL") DAN tier cocok (atau "ALL").
   const filteredData = useMemo(() => {
     return data.filter((user) => {
       const matchesSearch = 
@@ -145,6 +215,7 @@ export default function AdminUserList() {
   }, [data, searchQuery, roleFilter, tierFilter]);
 
   // Pagination Logic
+  // Contoh: halaman 2 → slice(10, 20) = user ke-11 sampai ke-20. Math.ceil membulatkan ke atas.
   const totalPages = Math.ceil(filteredData.length / ITEMS_PER_PAGE);
   const paginatedData = filteredData.slice(
     (currentPage - 1) * ITEMS_PER_PAGE,
@@ -260,6 +331,9 @@ export default function AdminUserList() {
       </div>
 
       {/* PAGINATION FOOTER */}
+      {/* setCurrentPage(prev => ...) memakai nilai halaman sebelumnya; Math.max/Math.min menjaga
+          agar tidak kurang dari 1 atau melebihi totalPages. [...Array(totalPages)] = array kosong
+          sepanjang totalPages, dipakai untuk membuat tombol nomor halaman. */}
       {!isLoading && filteredData.length > 0 && (
         <div className="mt-8 pt-8 border-t border-gray-50 dark:border-slate-800 flex items-center justify-between transition-colors">
           <p className="text-xs font-bold text-gray-400 dark:text-gray-500 transition-colors">
@@ -302,6 +376,7 @@ export default function AdminUserList() {
         </div>
       )}
       
+      {/* Popup tambah/edit user, dirender ke <body> lewat createPortal. */}
       {mounted && isModalOpen && createPortal(
         <AdminUserModal onClose={handleCloseModal} onSave={handleSave} initialData={editingItem} />,
         document.body

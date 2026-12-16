@@ -1,9 +1,32 @@
+// File ini berisi AdminHeader: bilah atas untuk halaman panel admin.
+// Menampilkan ikon + judul halaman admin yang sedang dibuka (berdasarkan alamat URL).
 import { useRouter, usePathname } from "next/navigation";
 
+/**
+ * AdminHeader — bilah atas halaman admin (ikon, judul, dan teks "Panel Administrasi").
+ * Dipakai oleh: app/admin/(dashboardAdmin)/page.js, app/admin/data/page.js,
+ *   app/admin/manage-user/page.js (sebagai prop header di AppShell).
+ * Props: tidak memakai props (AppShell tetap menyuntikkan onOpenSubscription dll. lewat
+ *   cloneElement, tetapi diabaikan di sini).
+ * State: tidak ada.
+ * Alur:
+ *  1. Baca pathname (alamat halaman saat ini).
+ *  2. getHeaderInfo memilih judul & ikon yang cocok.
+ *  3. Tampilkan judul & ikon.
+ * Catatan: variabel router dibuat tetapi tidak dipakai.
+ */
 export default function AdminHeader() {
-  const router = useRouter(); 
+  const router = useRouter();
   const pathname = usePathname();
 
+  /**
+   * getHeaderInfo — memilih judul dan ikon header berdasarkan pathname.
+   * Dipakai oleh: AdminHeader (langsung di bawah).
+   * Alur:
+   *  1. Cek apakah pathname mengandung "/profile", "/data", atau "/manage-user" (urutan berpengaruh).
+   *  2. Jika tidak ada yang cocok → judul default "Dashboard Statistik".
+   * Catatan: tanda ?. (optional chaining) mencegah error jika pathname masih kosong.
+   */
   const getHeaderInfo = () => {
     if (pathname?.includes("/profile")) return { title: "Profil Admin", icon: "/icons/profile.svg" };
     if (pathname?.includes("/data")) return { title: "Pusat Data Hukum", icon: "/icons/pusatDataSidebar.svg" };

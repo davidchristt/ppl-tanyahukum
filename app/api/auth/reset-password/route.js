@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/auth/reset-password
+// Method  : POST (simpan password baru memakai token dari email)
+// Ringkasan: langkah kedua setelah /api/auth/forgot-password — memeriksa token dari link
+//            email, lalu mengganti password user dan menghapus token agar tidak bisa dipakai lagi.
+// =====================================================================
 // Logika reset password
 
 // src/app/api/auth/reset-password/route.js
@@ -8,6 +14,20 @@ import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
 import { rateLimit, getClientIp } from '@/lib/rateLimit';
 
+/**
+ * [POST /api/auth/reset-password] — mengganti password dengan token reset yang valid.
+ * Dipanggil oleh: lib/client/auth.js → resetPassword() (dipakai
+ *   components/features/auth/ResetPasswordForm.jsx).
+ * Input (body JSON): { token, newPassword } — token diambil dari URL /reset-password?token=...
+ * Alur:
+ *  1. Rate limit: maks. 10 percobaan per menit per IP → 429.
+ *  2. Validasi: keduanya wajib, berupa teks, password minimal 8 karakter → 400.
+ *  3. Hash token dengan SHA-256 (database menyimpan versi hash, bukan token asli).
+ *  4. Cari User yang resetToken-nya cocok DAN resetTokenExpiry masih di masa depan → 400 bila tidak ada.
+ *  5. Hash password baru dengan bcrypt (12 putaran), simpan, dan kosongkan resetToken & resetTokenExpiry.
+ * Balasan: 200 { message: "Password berhasil diubah. Silakan login kembali." }; 400 / 429 / 500 { error }.
+ * Keamanan: token hanya berlaku 1 jam dan hanya bisa dipakai sekali; password disimpan sebagai hash bcrypt.
+ */
 export async function POST(request) {
   try {
     // Batasi percobaan reset per IP

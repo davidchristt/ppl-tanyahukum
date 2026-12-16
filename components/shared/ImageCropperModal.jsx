@@ -3,8 +3,21 @@
 import { useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import Cropper from "react-easy-crop";
+// File ini berisi modal untuk memotong (crop) foto profil menjadi bentuk bulat/persegi.
+// Isinya: helper createImage & getCroppedImg (proses potong gambar pakai <canvas>)
+// dan komponen ImageCropperModal (tampilan + tombol Simpan).
+// Library "react-easy-crop" menyediakan area geser/zoom gambarnya.
 
 // --- UTILS FOR CROPPING ---
+/**
+ * createImage — memuat gambar dari URL dan menunggu sampai selesai dimuat.
+ * Dipakai oleh: getCroppedImg (di file ini).
+ * Alur:
+ *  1. Buat objek Image baru.
+ *  2. Jika berhasil dimuat ("load") → resolve dengan gambar; jika gagal ("error") → reject.
+ *  3. Set crossOrigin "anonymous" agar gambar dari domain lain boleh digambar ke canvas.
+ * Catatan: dibungkus Promise supaya bisa dipakai dengan "await".
+ */
 const createImage = (url) =>
   new Promise((resolve, reject) => {
     const image = new Image();
@@ -14,6 +27,17 @@ const createImage = (url) =>
     image.src = url;
   });
 
+/**
+ * getCroppedImg — memotong gambar sesuai area pilihan dan mengembalikannya sebagai Blob JPEG.
+ * Dipakai oleh: handleApply di ImageCropperModal (file ini). Diekspor, tapi tidak dipakai file lain.
+ * Alur:
+ *  1. Muat gambar asli dengan createImage.
+ *  2. Buat <canvas> seukuran area potong (pixelCrop.width x height).
+ *  3. Gambar hanya bagian yang dipilih ke canvas (ctx.drawImage dengan 9 argumen:
+ *     sumber, posisi+ukuran potongan di sumber, posisi+ukuran di canvas).
+ *  4. Ubah isi canvas menjadi Blob (file biner) berformat JPEG.
+ * Catatan: Blob inilah yang nanti diunggah sebagai foto profil oleh komponen pemanggil.
+ */
 export async function getCroppedImg(imageSrc, pixelCrop) {
   const image = await createImage(imageSrc);
   const canvas = document.createElement("canvas");
@@ -44,16 +68,50 @@ export async function getCroppedImg(imageSrc, pixelCrop) {
 }
 
 // --- MODAL COMPONENT ---
+/**
+ * ImageCropperModal — pop-up untuk menggeser/zoom foto lalu memotongnya jadi foto profil.
+ * Dipakai oleh: components/features/profile/ProfileCard.jsx dan components/admin/profile/AdminProfileCard.jsx.
+ * Props:
+ *  - imageUrl: alamat gambar yang akan dipotong (biasanya URL sementara dari file yang dipilih).
+ *  - onClose: fungsi untuk menutup modal (tombol X / Batal).
+ *  - onCropComplete: fungsi yang menerima Blob hasil potongan saat tombol "Simpan Foto" diklik.
+ * State:
+ *  - crop: posisi geser gambar {x, y} di area crop.
+ *  - zoom: tingkat perbesaran (1 sampai 3).
+ *  - croppedAreaPixels: area potong dalam satuan piksel (diisi oleh Cropper).
+ *  - isProcessing: true saat gambar sedang diproses → tombol nonaktif & spinner tampil.
+ * Alur:
+ *  1. Pengguna menggeser/zoom gambar di komponen <Cropper>.
+ *  2. Cropper melaporkan area potong lewat handleCropComplete.
+ *  3. Klik "Simpan Foto" → handleApply memotong gambar → hasil dikirim ke onCropComplete.
+ * Catatan: modal dirender lewat createPortal ke <body> agar tampil di atas semua elemen.
+ */
 export default function ImageCropperModal({ imageUrl, onClose, onCropComplete }) {
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  /**
+   * handleCropComplete — menyimpan area potong (dalam piksel) setiap kali pengguna selesai menggeser/zoom.
+   * Dipakai oleh: prop onCropComplete milik <Cropper> di bawah.
+   * Alur:
+   *  1. Terima croppedAreaPixels dari Cropper dan simpan ke state.
+   * Catatan: useCallback dengan [] membuat fungsi ini tidak dibuat ulang setiap render.
+   */
   const handleCropComplete = useCallback((croppedArea, croppedAreaPixels) => {
     setCroppedAreaPixels(croppedAreaPixels);
   }, []);
 
+  /**
+   * handleApply — memotong gambar lalu mengirim hasilnya ke komponen induk.
+   * Dipakai oleh: tombol "Simpan Foto".
+   * Alur:
+   *  1. Jika belum ada area potong, berhenti.
+   *  2. Nyalakan isProcessing, panggil getCroppedImg.
+   *  3. Kirim Blob hasil ke onCropComplete; jika error tampilkan alert.
+   *  4. Apa pun hasilnya (finally), matikan isProcessing.
+   */
   const handleApply = async () => {
     if (!croppedAreaPixels) return;
     setIsProcessing(true);
@@ -80,6 +138,7 @@ export default function ImageCropperModal({ imageUrl, onClose, onCropComplete })
         
         <div className="p-8 space-y-6">
           <div className="relative w-full h-[300px] rounded-2xl overflow-hidden bg-gray-100">
+            {/* Area crop dari library react-easy-crop. aspect 1 = persegi, cropShape round = tampil bulat. */}
             <Cropper
               image={imageUrl}
               crop={crop}

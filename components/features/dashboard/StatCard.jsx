@@ -1,11 +1,31 @@
 "use client";
 
+// File ini berisi StatCard: kartu statistik biru dengan angka yang "menghitung naik" dari 0
+// sampai nilai sebenarnya (animasi), dipakai di halaman Dashboard Statistik pengguna.
+
 import { useState, useEffect } from "react";
 
+/**
+ * StatCard — kartu satu angka statistik (mis. "Total Regulasi") dengan animasi hitung naik.
+ * Dipakai oleh: app/(dashboard)/dashboard/page.js (3 kartu: Total Regulasi, Pengguna Aktif, Interaksi Harian).
+ * Props:
+ *  - title: judul kartu.
+ *  - value: angka tujuan (boleh string angka; diubah dengan parseInt).
+ *  - growth: teks pertumbuhan (opsional, mis. "+12%"). Jika kosong tampil "Live Analysis".
+ *  - icon: komponen ikon (opsional). Ditulis "icon: Icon" agar namanya berhuruf besar,
+ *    karena JSX hanya menganggap <Icon /> sebagai komponen bila diawali huruf kapital.
+ * State:
+ *  - displayValue: angka yang sedang ditampilkan selama animasi.
+ * Alur:
+ *  1. Setiap value berubah, jalankan timer setiap 16 ms (±60 kali per detik).
+ *  2. Tiap langkah, tambah angka sebesar target / (1200 / 16) → animasi selesai ±1,2 detik.
+ *  3. Saat mencapai target → tampilkan target persis dan hentikan timer.
+ */
 export default function StatCard({ title, value, growth, icon: Icon }) {
   const [displayValue, setDisplayValue] = useState(0);
 
   // Animated counting effect
+  // Dependensi [value]: animasi diulang dari 0 setiap nilai berubah. Cleanup clearInterval mencegah timer ganda.
   useEffect(() => {
     const target = parseInt(value) || 0;
     const duration = 1200; // slightly slower for premium feel

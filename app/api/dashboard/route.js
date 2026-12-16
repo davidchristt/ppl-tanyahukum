@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/dashboard
+// Method  : GET (data ringkasan untuk halaman Dashboard pengguna)
+// Ringkasan: menghitung statistik umum aplikasi (jumlah user, regulasi, interaksi &
+//            pencarian hari ini), dokumen terpopuler, isu terkini, dan tren pencarian.
+// =====================================================================
 import { NextResponse } from "next/server";
 import prisma from '@/lib/prisma';
 import { Prisma } from "@prisma/client";
@@ -7,6 +13,23 @@ import { getSession } from "@/lib/auth";
 const cache = { data: null, expiresAt: 0 };
 const CACHE_TTL = 30_000;
 
+/**
+ * [GET /api/dashboard] — mengirim data statistik dan konten untuk halaman Dashboard.
+ * Dipanggil oleh: app/(dashboard)/dashboard/page.js (fetch("/api/dashboard")).
+ * Input: tidak ada (hanya butuh cookie login).
+ * Alur:
+ *  1. Cek sesi login → 401.
+ *  2. Bila data cache (disimpan di memori server) masih berumur < 30 detik → langsung kirim cache.
+ *  3. Hitung batas awal & akhir "hari ini" dalam zona waktu WIB.
+ *  4. Jalankan query bersamaan: jumlah User, jumlah ChatHistory hari ini, jumlah Regulation,
+ *     jumlah SearchLog hari ini, 10 regulasi paling banyak dilihat, 3 TrendingIssue terbaru.
+ *  5. Ambil SearchLog 1 tahun terakhir lalu hitung jumlah pencarian per tanggal.
+ *  6. Susun JSON, simpan ke cache, lalu kirim.
+ * Balasan: 200 { success: true, data: { summary, dokumen_terpopuler, isu_terkini, tren_pencarian } };
+ *   401 { error: "Unauthorized" }; 500 { success: false, message: "Internal Server Error" }.
+ * Keamanan: wajib login; kolom createdBy (ID admin) pada isu tidak ikut dikirim.
+ *   Catatan: cache dipakai bersama semua user karena datanya sama untuk semua orang.
+ */
 export async function GET() {
     try {
         const session = await getSession();
@@ -63,6 +86,7 @@ export async function GET() {
                 }
             }),
 
+            // 10 regulasi dengan viewCount (jumlah dilihat) terbanyak
             prisma.regulation.findMany({
                 orderBy: { viewCount: 'desc' },
                 take: 10,
@@ -165,6 +189,7 @@ export async function GET() {
         });
 
     } catch (error) {
+        // Bedakan error dari database (punya kode Prisma, mis. P2002) dengan error lain, hanya untuk log
         if (error instanceof Prisma.PrismaClientKnownRequestError) {
             console.error("DB Query Error:", error.code, error.message);
         } else {

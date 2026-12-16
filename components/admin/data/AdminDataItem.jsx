@@ -1,6 +1,13 @@
 "use client";
+// AdminDataItem.jsx — satu baris tabel (<tr>) dokumen hukum di halaman admin "Pusat Data Hukum".
+// Pola CRUD List/Item/Modal: AdminDataList (List) → AdminDataItem (Item)
+// → AdminDataModal (form tambah/edit) & AdminDocDetailModal (detail).
 
 // Utility: format raw bytes into human-readable KB/MB
+/**
+ * [formatFileSize] — Mengubah ukuran byte menjadi teks "B", "KB", atau "MB"; kosong → "—".
+ * Dipakai oleh: kolom "Ukuran & Views" di AdminDataItem (file ini).
+ */
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -8,6 +15,21 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * [AdminDataItem] — Baris tabel berisi info dokumen, kategori, ukuran, views, tanggal unggah, dan tombol aksi.
+ * Dipakai oleh: AdminDataList.jsx (satu baris per dokumen).
+ * Props:
+ *  - index: nomor urut dokumen (dikirim, tetapi saat ini tidak ditampilkan).
+ *  - item: dokumen yang sudah diformat AdminDataList { id, dokumen (judul), deskripsi, fileUrl,
+ *    category, createdAt, viewCount, fileSize, fileName }.
+ *  - onDelete: dipanggil saat tombol hapus diklik.
+ *  - onEdit: dipanggil saat tombol edit diklik.
+ *  - onView: dipanggil saat baris diklik (membuka popup detail).
+ * Alur:
+ *  1. Format tanggal unggah dan ambil ekstensi file (misal "PDF") dari nama file/judul.
+ *  2. Klik baris → onView. Klik tombol Edit/Hapus → stopPropagation() agar popup detail tidak ikut terbuka.
+ * Catatan: label "WIB" hanya teks hiasan; tanggal ditampilkan tanpa jam.
+ */
 export default function AdminDataItem({ index, item, onDelete, onEdit, onView }) {
   // Format Date
   const formattedDate = item.createdAt
@@ -16,6 +38,7 @@ export default function AdminDataItem({ index, item, onDelete, onEdit, onView })
 
   // Detect file extension from filename or document title
   const fileName = item.fileName || item.dokumen || "";
+  // split('.') memecah nama di setiap titik, pop() mengambil potongan terakhir (ekstensi).
   const ext = fileName.split('.').pop()?.toUpperCase() || "DOC";
 
   return (

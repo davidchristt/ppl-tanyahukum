@@ -1,4 +1,10 @@
 "use client";
+// app/admin/(dashboardAdmin)/page.js — halaman Dashboard Statistik ADMIN (URL "/admin").
+// "(dashboardAdmin)" adalah ROUTE GROUP: nama berkurung tidak ikut di URL,
+// jadi file ini melayani "/admin", bukan "/admin/(dashboardAdmin)".
+// Client Component ("use client") karena memakai state, effect, fetch, dan grafik Recharts.
+// middleware.js hanya mengizinkan token ber-role ADMIN; selain itu dialihkan ke /chatbot.
+// Isi file: helper formatBytes, komponen kecil MiniStatCard & DonutChart, lalu halaman utama.
 
 import { useState, useEffect, useMemo } from "react";
 
@@ -13,6 +19,14 @@ import AdminChart from "@/components/admin/dashboard/AdminChart";
 import AdminDocDetailModal from "@/components/admin/data/AdminDocDetailModal";
 
 // Utility
+/**
+ * [formatBytes] — Mengubah angka byte menjadi teks ukuran yang mudah dibaca (B, KB, MB, GB).
+ * Dipakai oleh: MiniStatCard (kartu "storage") dan daftar "Dokumen Terbaru" di file ini.
+ * Alur:
+ *  1. Nilai kosong/0 → "0 B".
+ *  2. Bandingkan dengan 1024 (1 KB), 1024² (1 MB), 1024³ (1 GB) lalu bagi sesuai satuannya.
+ *  3. toFixed(1)/toFixed(2) = bulatkan ke 1 atau 2 angka di belakang koma.
+ */
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
@@ -22,13 +36,33 @@ function formatBytes(bytes) {
 }
 
 // Mini Stat Card
+/**
+ * [MiniStatCard] — Kartu statistik kecil berwarna dengan angka yang "naik" beranimasi dari 0.
+ * Dipakai oleh: AdminDashboardPage (file ini), 10 kartu di bagian "STAT CARDS GRID".
+ * Props:
+ *  - label: judul kecil kartu (misal "Total Dokumen").
+ *  - value: angka yang ditampilkan (boleh number atau string angka).
+ *  - growth: teks pertumbuhan opsional (misal "+12%"); jika kosong badge tidak tampil.
+ *  - icon: emoji ikon kartu.
+ *  - color: kunci warna gradasi di colorMap (default "blue").
+ *  - formatAsBytes: true = tampilkan sebagai ukuran file (KB/MB) tanpa animasi.
+ * State:
+ *  - displayVal: angka yang sedang ditampilkan selama animasi hitung naik.
+ * Alur:
+ *  1. Ubah value menjadi angka (numVal); jika gagal → 0.
+ *  2. Jalankan interval tiap 16 ms (~60 fps) yang menambah angka sampai mencapai numVal dalam ~900 ms.
+ *  3. Render kartu dengan warna dari colorMap.
+ */
 function MiniStatCard({ label, value, growth, icon, color = "blue", formatAsBytes = false }) {
   const [displayVal, setDisplayVal] = useState(0);
   const numVal = typeof value === 'number' ? value : parseInt(value) || 0;
 
+  // Animasi hitung naik. Dijalankan ulang setiap numVal / formatAsBytes berubah (lihat array dependensi).
   useEffect(() => {
+    // Untuk ukuran byte, animasi dilewati: langsung tampilkan nilai akhir.
     if (formatAsBytes) { setDisplayVal(numVal); return; }
     const duration = 900;
+    // inc = besar kenaikan per langkah: total dibagi jumlah langkah (900 ms / 16 ms ≈ 56 langkah).
     const inc = numVal / (duration / 16);
     let cur = 0;
     const t = setInterval(() => {
@@ -36,9 +70,11 @@ function MiniStatCard({ label, value, growth, icon, color = "blue", formatAsByte
       if (cur >= numVal) { setDisplayVal(numVal); clearInterval(t); }
       else setDisplayVal(Math.floor(cur));
     }, 16);
+    // Cleanup: hentikan interval bila kartu hilang atau nilai berubah sebelum animasi selesai.
     return () => clearInterval(t);
   }, [numVal, formatAsBytes]);
 
+  // Peta nama warna → class gradasi Tailwind. (Catatan: "amber" sengaja/terlanjur berisi cyan-biru.)
   const colorMap = {
     blue: "from-blue-600 to-blue-500",
     emerald: "from-emerald-600 to-emerald-500",
@@ -81,8 +117,19 @@ function MiniStatCard({ label, value, growth, icon, color = "blue", formatAsByte
 // Donut Chart (Recharts)
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from "recharts";
 
+// Daftar warna irisan donut; dipakai bergiliran (i % panjang array) bila irisan lebih dari 7.
 const DONUT_COLORS = ["#3b82f6", "#06b6d4", "#60a5fa", "#22d3ee", "#818cf8", "#2dd4bf", "#4f46e5"];
 
+/**
+ * [DonutTooltip] — Kotak info kecil yang muncul saat kursor diarahkan ke irisan donut.
+ * Dipakai oleh: DonutChart (dikirim ke <Tooltip content={...}> milik Recharts).
+ * Props (diisi otomatis oleh Recharts):
+ *  - active: true bila kursor sedang di atas irisan.
+ *  - payload: array data irisan yang disorot; payload[0].payload.total = total semua irisan.
+ * Alur:
+ *  1. Jika aktif dan ada data → tampilkan "nama: nilai (persen%)".
+ *  2. Jika tidak → return null (tidak menampilkan apa-apa).
+ */
 const DonutTooltip = ({ active, payload }) => {
   if (active && payload && payload.length) {
     return (
@@ -95,6 +142,17 @@ const DonutTooltip = ({ active, payload }) => {
   return null;
 };
 
+/**
+ * [DonutChart] — Kartu berisi grafik donut (lingkaran berlubang) + legenda maksimal 6 baris.
+ * Dipakai oleh: AdminDashboardPage (file ini) untuk "Distribusi Kategori" dan "Distribusi Pengguna".
+ * Props:
+ *  - data: array objek { name, count } yang akan digambar.
+ *  - title: judul kartu.
+ * Alur:
+ *  1. Hitung total semua count dengan reduce (menjumlahkan isi array).
+ *  2. Ubah data ke format Recharts { name, value, total } (total dipakai tooltip untuk persen).
+ *  3. Jika total > 0 → gambar donut + legenda; jika 0 → tampilkan "Belum ada data".
+ */
 function DonutChart({ data, title }) {
   const total = data.reduce((s, d) => s + d.count, 0);
   const chartData = data.map(d => ({ name: d.name, value: d.count, total }));
@@ -148,6 +206,22 @@ function DonutChart({ data, title }) {
   );
 }
 
+/**
+ * [AdminDashboardPage] — Halaman utama panel admin berisi statistik platform.
+ * Dipakai oleh: URL "/admin" (dibuka otomatis oleh Next.js; tautan dari AdminSidebar).
+ * State:
+ *  - isOpen: true = sidebar admin terbuka lebar.
+ *  - adminName: nama admin untuk sapaan "Selamat datang, ..." (default "Admin").
+ *  - isLoading: true selama statistik masih diambil (menampilkan spinner).
+ *  - dashData: isi "data" dari GET /api/admin/dashboard/stats.
+ *  - viewingDoc: dokumen yang sedang dibuka di popup detail (null = popup tertutup).
+ * Alur:
+ *  1. Saat halaman muncul, ambil nama admin dari localStorage lalu fetch statistik.
+ *  2. Tampilkan 10 MiniStatCard, grafik tren (AdminChart), 2 DonutChart,
+ *     dokumen populer (AdminPopularDocs), isu terkini (AdminActivityList), dan dokumen terbaru.
+ *  3. Klik dokumen (populer / terbaru) → handleViewDoc → popup AdminDocDetailModal.
+ * Catatan: useMemo di-import tapi tidak dipakai di file ini.
+ */
 export default function AdminDashboardPage() {
   const [isOpen, setIsOpen] = useState(true);
   const [adminName, setAdminName] = useState("Admin");
@@ -155,6 +229,14 @@ export default function AdminDashboardPage() {
   const [dashData, setDashData] = useState(null);
   const [viewingDoc, setViewingDoc] = useState(null);
 
+  /**
+   * [handleViewDoc] — Membuka popup detail dokumen dengan data dokumen yang diklik.
+   * Dipakai oleh: AdminPopularDocs (prop onItemClick) dan baris "Dokumen Terbaru" (onClick).
+   * Alur:
+   *  1. Ubah nama field dari API (name, size, views, date, description) ke nama field yang
+   *     diharapkan AdminDocDetailModal (title, fileSize, viewCount, createdAt, deskripsi).
+   *  2. Simpan ke state viewingDoc → popup otomatis tampil karena viewingDoc tidak null.
+   */
   const handleViewDoc = (doc) => {
     setViewingDoc({
       id: doc.id,
@@ -168,7 +250,21 @@ export default function AdminDashboardPage() {
     });
   };
 
+  // useEffect dengan [] = ambil data sekali saja saat halaman dibuka.
   useEffect(() => {
+    /**
+     * [fetchDashboard] — Mengambil statistik admin dari server.
+     * Dipakai oleh: useEffect di atas (sekali saat halaman dibuka).
+     * Alur:
+     *  1. Baca "user" dari localStorage → ambil id dan nama admin (nama dipakai untuk sapaan).
+     *  2. GET /api/admin/dashboard/stats (tanpa body), cache: 'no-store' agar selalu data terbaru,
+     *     credentials: 'include' agar cookie "token" ikut terkirim.
+     *  3. Balasan: { success: true, data: { cards, popularDocs, recentDocs, searchTrends,
+     *     categoryDistribution, userDistribution } } → simpan "data" ke dashData.
+     *  4. finally: matikan isLoading, berhasil ataupun gagal.
+     * Catatan: header Authorization berisi user id, tetapi pemeriksaan admin yang sebenarnya
+     *  dilakukan middleware.js lewat cookie "token" (JWT), bukan dari header ini.
+     */
     const fetchDashboard = async () => {
       try {
         const userDataString = localStorage.getItem("user");
@@ -196,6 +292,7 @@ export default function AdminDashboardPage() {
     fetchDashboard();
   }, []);
 
+  // Nilai cadangan (fallback) agar JSX tidak error ketika dashData masih null.
   const cards = dashData?.cards || {};
   const userDist = dashData?.userDistribution || { pro: 0, free: 0, admin: 0 };
   const catDist = dashData?.categoryDistribution || [];
@@ -310,6 +407,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               </DashboardSection>
+              {/* Popup detail dokumen hanya dirender bila viewingDoc terisi; onClose mengosongkannya lagi. */}
               {viewingDoc && (
                 <AdminDocDetailModal
                   item={viewingDoc}

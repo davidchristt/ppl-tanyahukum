@@ -1,5 +1,17 @@
 // Pemberitahuan pergantian model otomatis, ditampilkan di atas jawaban (tidak ikut tertutup
 // bersama panel Proses).
+/**
+ * FallbackNotice — komponen React: kotak kuning "model X ..., diganti ke model Y".
+ * Dipakai oleh: components/features/chat/ChatArea.jsx (di atas jawaban AI, bila
+ *  msg.process.fallbacks berisi minimal satu item)
+ * Props:
+ *  - fallbacks: array catatan pergantian model, tiap item { from, to, reason, restarted }.
+ *    from/to = nama model, reason = alasan (mis. "kena limit"),
+ *    restarted = true bila jawaban sempat ditulis lalu diulang dari awal.
+ * State: tidak ada.
+ * Alur:
+ *  1. Untuk setiap item di fallbacks, tampilkan satu baris pemberitahuan.
+ */
 export default function FallbackNotice({ fallbacks }) {
   return (
     <div role="status" className="mb-3 space-y-1">

@@ -1,8 +1,15 @@
 "use client";
+// AdminDocDetailModal.jsx — popup detail dokumen hukum versi admin: info dokumen, jumlah views,
+// serta tombol Buka, Download, Edit Metadata, dan Hapus.
+// Membuka dokumen dari sini TIDAK menambah viewCount (berbeda dengan halaman pengguna).
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * [formatFileSize] — Mengubah ukuran byte menjadi teks "B", "KB", atau "MB"; kosong → "—".
+ * Dipakai oleh: baris "Ukuran" di AdminDocDetailModal (file ini).
+ */
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -10,9 +17,27 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * [AdminDocDetailModal] — Popup detail satu dokumen hukum untuk admin.
+ * Dipakai oleh: AdminDataList.jsx (klik baris tabel) dan app/admin/(dashboardAdmin)/page.js
+ *  (klik dokumen populer / dokumen terbaru; di sana hanya item & onClose yang dikirim).
+ * Props:
+ *  - item: dokumen { id, dokumen/title, category, fileSize, fileName, fileUrl, viewCount, createdAt, deskripsi }.
+ *  - onClose: fungsi menutup popup.
+ *  - onEdit: opsional; jika ada, tombol "Edit Metadata" tampil.
+ *  - onDelete: opsional; jika ada, tombol "Hapus Dokumen" tampil.
+ * State:
+ *  - mounted: true setelah tampil di browser (syarat aman createPortal).
+ * Alur:
+ *  1. Pasang listener tombol Escape untuk menutup popup.
+ *  2. Hitung ekstensi file dan tanggal unggah yang rapi.
+ *  3. Tampilkan info di kiri, analitik (views + status Popular/Active/Low) dan tombol aksi di kanan.
+ *  4. Klik area gelap di luar kotak → onClose; klik di dalam kotak tidak menutup (stopPropagation).
+ */
 export default function AdminDocDetailModal({ item, onClose, onEdit, onDelete }) {
   const [mounted, setMounted] = useState(false);
 
+  // Jalan saat muncul dan setiap onClose berubah. Cleanup melepas listener keyboard.
   useEffect(() => {
     setMounted(true);
     const handleEsc = (e) => { if (e.key === 'Escape') onClose(); };
@@ -20,6 +45,7 @@ export default function AdminDocDetailModal({ item, onClose, onEdit, onDelete })
     return () => { setMounted(false); document.removeEventListener('keydown', handleEsc); };
   }, [onClose]);
 
+  // Tidak ada dokumen atau belum di browser → tidak menampilkan apa-apa.
   if (!item || !mounted) return null;
 
   const fileName = item.fileName || item.dokumen || item.title || "";
@@ -29,6 +55,14 @@ export default function AdminDocDetailModal({ item, onClose, onEdit, onDelete })
     : "—";
 
   // Admin open: uses GET only, no PATCH (no viewCount increment)
+  /**
+   * [handleOpenDoc] — Membuka file dokumen di tab baru browser.
+   * Dipakai oleh: tombol "Buka Dokumen".
+   * Alur:
+   *  1. Jika item punya fileUrl → window.open di tab baru.
+   *  2. 'noopener,noreferrer' = tab baru tidak bisa mengakses/mengendalikan halaman ini (keamanan).
+   * Catatan: tidak memanggil PATCH /api/regulations/{id}, jadi viewCount tidak bertambah.
+   */
   const handleOpenDoc = () => {
     if (item.fileUrl) {
       window.open(item.fileUrl, '_blank', 'noopener,noreferrer');
@@ -36,6 +70,15 @@ export default function AdminDocDetailModal({ item, onClose, onEdit, onDelete })
   };
 
   // Admin download: proxy through server to force Content-Disposition: attachment
+  /**
+   * [handleDownload] — Mengunduh file dokumen ke komputer admin.
+   * Dipakai oleh: tombol "Download File".
+   * Alur:
+   *  1. GET /api/regulations/download?url=<fileUrl>&name=<nama file> (server menjadi perantara/proxy).
+   *  2. Jika gagal atau balasan bukan PDF → baca { error } (jika ada) dan tampilkan lewat alert.
+   *  3. Jika berhasil → ubah balasan jadi Blob (data file mentah), buat URL sementara (createObjectURL),
+   *     buat elemen <a download> tak terlihat, klik otomatis, lalu hapus elemen & URL sementaranya.
+   */
   const handleDownload = async () => {
     if (!item.fileUrl) return;
     const safeFileName = fileName || "document.pdf";
@@ -170,5 +213,6 @@ export default function AdminDocDetailModal({ item, onClose, onEdit, onDelete })
     </div>
   );
 
+  // Render popup langsung di <body> agar tampil di atas seluruh halaman.
   return createPortal(modalContent, document.body);
 }

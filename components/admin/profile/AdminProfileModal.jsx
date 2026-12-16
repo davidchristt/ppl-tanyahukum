@@ -1,3 +1,7 @@
+// AdminProfileModal.jsx — popup "Pengaturan" akun admin dengan 3 tab:
+// Profile (foto + nama/email), Tampilan (tema terang/gelap), dan Keamanan (ganti kata sandi).
+// Juga berisi tombol "Keluar Akun". Komponen kecil SectionAppearance ada di bagian bawah file.
+// Tidak punya "use client" sendiri, tetapi berjalan di browser karena di-import oleh AppShell (Client Component).
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useTheme } from "@/components/shared/ThemeProvider";
@@ -5,17 +9,38 @@ import AdminProfileCard from "./AdminProfileCard";
 import AdminProfileForm from "./AdminProfileForm";
 import LogoutConfirmModal from "@/components/features/profile/LogoutConfirmModal";
 
+/**
+ * [AdminProfileModal] — Popup pengaturan akun admin bergaya "menu kiri + isi kanan".
+ * Dipakai oleh: components/layout/AppShell.jsx (hanya saat isAdmin = true).
+ * Props:
+ *  - isOpen: true = popup ditampilkan.
+ *  - onClose: fungsi menutup popup.
+ *  - userData: data admin yang login { id, name/nama, email, avatarUrl, ... }.
+ *  - updateLocalUser: fungsi dari AppShell untuk menggabungkan data baru ke user di state + localStorage.
+ * State:
+ *  - activeTab: tab yang sedang aktif ("profile" | "tampilan" | "keamanan").
+ *  - showLogoutModal: true = popup konfirmasi keluar akun tampil.
+ *  - mounted: true setelah komponen tampil di browser (syarat aman memakai document.body).
+ * Alur:
+ *  1. Saat terbuka, kunci scroll halaman di belakang popup.
+ *  2. Menu kiri mengganti activeTab; isi kanan menampilkan komponen sesuai tab.
+ *  3. "Keluar Akun" → LogoutConfirmModal → handleConfirmLogout.
+ * Catatan: menu kiri disembunyikan di layar kecil (class "hidden md:flex").
+ */
 export default function AdminProfileModal({ isOpen, onClose, userData, updateLocalUser }) {
     const [activeTab, setActiveTab] = useState("profile");
     const [showLogoutModal, setShowLogoutModal] = useState(false);
     const [mounted, setMounted] = useState(false);
 
+    // Tandai bahwa komponen sudah tampil di browser (sekali saja, karena dependensi []).
     useEffect(() => {
         setMounted(true);
         return () => setMounted(false);
     }, []);
 
     // Lock scroll when modal is open
+    // (overflow "hidden" di <body> = halaman belakang tidak bisa di-scroll; cleanup mengembalikannya
+    //  saat popup ditutup atau isOpen berubah.)
     useEffect(() => {
         if (isOpen) {
             document.body.style.overflow = "hidden";
@@ -25,14 +50,26 @@ export default function AdminProfileModal({ isOpen, onClose, userData, updateLoc
         }
     }, [isOpen]);
 
+    // Popup tertutup atau belum di browser → tidak menampilkan apa pun.
+    // (Semua hook di atas harus tetap dipanggil sebelum "return" ini — aturan React Hooks.)
     if (!isOpen || !mounted) return null;
 
+    /**
+     * [handleConfirmLogout] — Mengeluarkan admin dari aplikasi setelah konfirmasi.
+     * Dipakai oleh: LogoutConfirmModal (prop onConfirm) di file ini.
+     * Alur:
+     *  1. Hapus "user" dan "token" dari localStorage.
+     *  2. Pindah ke /chatbot dengan reload penuh (window.location.href).
+     * Catatan: fungsi ini tidak memanggil API logout, jadi cookie "token" di browser tidak dihapus
+     *  dari sini. (Tidak yakin apakah ada mekanisme lain yang menghapusnya.)
+     */
     const handleConfirmLogout = () => {
         localStorage.removeItem("user");
         localStorage.removeItem("token");
         window.location.href = "/chatbot";
     };
 
+    // Daftar tab di menu kiri: id dipakai untuk activeTab, label untuk teks tombol.
     const menuItems = [
         {
             id: "profile",
@@ -48,6 +85,7 @@ export default function AdminProfileModal({ isOpen, onClose, userData, updateLoc
         }
     ];
 
+    // createPortal: render popup langsung di <body>. "<> ... </>" (Fragment) membungkus 2 elemen tanpa div tambahan.
     return createPortal(
         <>
             <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/20 backdrop-blur-md animate-in fade-in duration-300 transition-colors" onClick={onClose}>
@@ -100,6 +138,7 @@ export default function AdminProfileModal({ isOpen, onClose, userData, updateLoc
                     <div className="flex-1 flex flex-col bg-white dark:bg-slate-900 overflow-y-auto custom-scrollbar transition-colors duration-300">
                         <div className="p-10 max-w-2xl mx-auto w-full space-y-8 mt-4">
 
+                            {/* Pola "kondisi && (JSX)": bagian ini hanya tampil bila tab yang aktif cocok. */}
                             {activeTab === "profile" && (
                                 <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-500">
                                     <div>
@@ -143,6 +182,15 @@ export default function AdminProfileModal({ isOpen, onClose, userData, updateLoc
     );
 }
 
+/**
+ * [SectionAppearance] — Isi tab "Tampilan": dua tombol untuk memilih tema Terang atau Gelap.
+ * Dipakai oleh: AdminProfileModal (file ini) saat activeTab === "tampilan".
+ * Alur:
+ *  1. Ambil theme (tema sekarang) dan toggleTheme dari ThemeProvider (useTheme).
+ *  2. Klik "Terang"/"Gelap" → toggleTheme("light"/"dark"), yang menyimpan pilihan ke
+ *     localStorage "theme" dan memasang/melepas class "dark" di <html>.
+ *  3. Tombol yang sesuai tema aktif diberi gaya "terpilih".
+ */
 function SectionAppearance() {
     const { theme, toggleTheme } = useTheme();
   

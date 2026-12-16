@@ -1,11 +1,27 @@
+// app/(auth)/reset-password/page.jsx — halaman atur ulang kata sandi (URL "/reset-password?token=...").
+// "(auth)" adalah ROUTE GROUP: nama berkurung tidak ikut di URL.
+// Server Component (tidak ada "use client"); bagian interaktifnya ada di ResetPasswordForm.
+// Link ke halaman ini dikirim lewat email oleh app/api/auth/forgot-password/route.js.
 import { Suspense } from "react";
 import ResetPasswordForm from "@/components/features/auth/ResetPasswordForm";
 
+// Judul tab browser & deskripsi khusus halaman ini.
 export const metadata = {
   title: "Reset Password | TanyaHukum",
   description: "Update kata sandi Anda dengan aman di TanyaHukum.",
 };
 
+/**
+ * [ResetPasswordPage] — Halaman tempat user memasukkan kata sandi baru setelah klik link di email.
+ * Dipakai oleh: URL "/reset-password?token=..." (link dari email lupa password).
+ * Alur:
+ *  1. Menampilkan latar dekoratif dan logo TanyaHukum.
+ *  2. Merender ResetPasswordForm di dalam <Suspense>; selama form belum siap,
+ *     tampilkan "fallback" berupa spinner "Menyiapkan halaman...".
+ *  3. Menampilkan teks hak cipta di bagian bawah.
+ * Catatan: Suspense diperlukan karena form membaca ?token= dari URL (useSearchParams);
+ *  Next.js mewajibkan komponen seperti itu dibungkus Suspense.
+ */
 export default function ResetPasswordPage() {
   return (
     <div className="min-h-screen bg-[#e6eef8] dark:bg-slate-950 flex flex-col items-center justify-center p-6 relative overflow-hidden transition-colors duration-500">

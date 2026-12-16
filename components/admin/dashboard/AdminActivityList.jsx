@@ -1,4 +1,9 @@
 "use client";
+// AdminActivityList.jsx — kartu "Isu Terkini" di dashboard admin, lengkap dengan CRUD
+// (tambah, lihat, edit, hapus) isu hukum yang sedang tren.
+// Pola CRUD List/Item/Modal: file ini = List (pegang data & panggil API),
+// AdminActivityItem = Item (satu baris), AdminIssueModal = form tambah/edit,
+// AdminIssueDetailModal = popup detail. Semua API: /api/admin/trending.
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
@@ -6,6 +11,24 @@ import AdminActivityItem from "./AdminActivityItem";
 import AdminIssueModal from "./AdminIssueModal";
 import AdminIssueDetailModal from "./AdminIssueDetailModal";
 
+/**
+ * [AdminActivityList] — Kartu daftar isu terkini + tombol tambah, beserta semua popup-nya.
+ * Dipakai oleh: app/admin/(dashboardAdmin)/page.js (URL "/admin").
+ * Props: tidak ada (data diambil sendiri dari API).
+ * State:
+ *  - data: array isu yang sudah diformat { id, title, desc, location, link, isActive, time }.
+ *  - isModalOpen: true = popup "Tambah Isu" terbuka.
+ *  - isLoading: true selama daftar isu sedang diambil.
+ *  - issueToDelete: isu yang menunggu konfirmasi hapus (null = popup konfirmasi tertutup).
+ *  - viewingIssue: isu yang sedang dilihat detailnya (null = popup detail tertutup).
+ *  - editingIssue: isu yang sedang diedit (null = popup edit tertutup).
+ *  - mounted: true setelah komponen tampil di browser; syarat aman memakai createPortal/document.body.
+ * Alur:
+ *  1. Saat muncul: mounted = true lalu ambil daftar isu (fetchIssues).
+ *  2. Render daftar AdminActivityItem; tiap item bisa dilihat, diedit, atau dihapus.
+ *  3. Popup ditampilkan lewat createPortal ke document.body agar berada di atas seluruh halaman
+ *     (tidak terpotong oleh kartu yang punya overflow/rounded).
+ */
 export default function AdminActivityList() {
   const [data, setData] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -15,12 +38,22 @@ export default function AdminActivityList() {
   const [editingIssue, setEditingIssue] = useState(null);
   const [mounted, setMounted] = useState(false);
 
+  // Jalan sekali saat komponen muncul ([]). Cleanup mengembalikan mounted ke false saat komponen hilang.
   useEffect(() => {
     setMounted(true);
     fetchIssues();
     return () => setMounted(false);
   }, []);
 
+  /**
+   * [getAuthHeaders] — Membuat header HTTP untuk request API admin.
+   * Dipakai oleh: fetchIssues, executeDelete, handleAdd, handleEdit (file ini).
+   * Alur:
+   *  1. Baca "user" dari localStorage dan ambil id-nya.
+   *  2. Kembalikan { 'Content-Type': 'application/json', 'Authorization': 'Bearer <id user>' }.
+   * Catatan: izin admin sebenarnya dicek middleware.js lewat cookie "token" (credentials: 'include'),
+   *  bukan dari header Authorization ini.
+   */
   const getAuthHeaders = () => {
     const userDataString = localStorage.getItem("user");
     let userId = "";
@@ -34,6 +67,17 @@ export default function AdminActivityList() {
     };
   };
 
+  /**
+   * [fetchIssues] — (READ) Mengambil semua isu terkini dari server lalu memformatnya untuk tampilan.
+   * Dipakai oleh: useEffect awal, handleAdd, dan handleEdit (untuk memuat ulang setelah berubah).
+   * Alur:
+   *  1. GET /api/admin/trending (tanpa body).
+   *  2. Balasan: array isu mentah dari database { id, title, description, location, newsLink,
+   *     isActive, publishDate, createdAt, ... }.
+   *  3. Ubah tiap isu ke bentuk tampilan + hitung teks waktu relatif ("3h lalu" = 3 hari,
+   *     "2j lalu" = 2 jam, "5m lalu" = 5 menit, atau "Baru saja").
+   *  4. Simpan ke state data; finally matikan isLoading.
+   */
   const fetchIssues = async () => {
     setIsLoading(true);
     try {
@@ -47,6 +91,7 @@ export default function AdminActivityList() {
         const formattedData = result.map(item => {
           const date = new Date(item.publishDate || item.createdAt);
           const now = new Date();
+          // Selisih waktu dalam milidetik, lalu dikonversi ke menit, jam, dan hari.
           const diffMs = now - date;
           const diffMins = Math.floor(diffMs / (1000 * 60));
           const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
@@ -75,9 +120,20 @@ export default function AdminActivityList() {
     }
   };
 
+  /**
+   * [executeDelete] — (DELETE) Menghapus isu yang dipilih setelah admin menekan "Ya, Hapus".
+   * Dipakai oleh: tombol "Ya, Hapus" di popup konfirmasi hapus (file ini).
+   * Alur:
+   *  1. Simpan salinan data lama (previousData) untuk jaga-jaga.
+   *  2. Langsung buang isu dari tampilan ("optimistic update" = UI diubah duluan sebelum server menjawab)
+   *     dan tutup popup konfirmasi.
+   *  3. DELETE /api/admin/trending/{id} (tanpa body). Balasan sukses: { message: "Isu terkini berhasil dihapus" }.
+   *  4. Jika gagal → kembalikan data lama (rollback) supaya tampilan sesuai isi server.
+   */
   const executeDelete = async () => {
     if (!issueToDelete) return;
     const id = issueToDelete.id;
+    // [...data] = membuat salinan array (bukan referensi yang sama).
     const previousData = [...data];
     setData(data.filter((item) => item.id !== id));
     setIssueToDelete(null);
@@ -94,6 +150,16 @@ export default function AdminActivityList() {
     }
   };
 
+  /**
+   * [handleAdd] — (CREATE) Menyimpan isu baru ke server.
+   * Dipakai oleh: AdminIssueModal mode tambah (prop onSave).
+   * Alur:
+   *  1. POST /api/admin/trending dengan body { title, description, newsLink, location }
+   *     (nama field form "desc"/"link" diubah ke nama field database).
+   *  2. Balasan sukses (201): objek isu baru.
+   *  3. Jika ok → muat ulang daftar (fetchIssues) dan tutup popup.
+   * Catatan: bila server menolak (mis. link bukan http/https → 400), popup tetap terbuka tanpa pesan.
+   */
   const handleAdd = async (newIssue) => {
     try {
       const response = await fetch('/api/admin/trending', {
@@ -116,6 +182,15 @@ export default function AdminActivityList() {
     }
   };
 
+  /**
+   * [handleEdit] — (UPDATE) Menyimpan perubahan isu yang sedang diedit.
+   * Dipakai oleh: AdminIssueModal mode edit (prop onSave).
+   * Alur:
+   *  1. Jika tidak ada isu yang sedang diedit → berhenti.
+   *  2. PATCH /api/admin/trending/{editingIssue.id} dengan body { title, description, newsLink, location }.
+   *  3. Balasan sukses: objek isu yang sudah diperbarui.
+   *  4. Jika ok → muat ulang daftar dan tutup popup edit (editingIssue = null).
+   */
   const handleEdit = async (updatedIssue) => {
     if (!editingIssue) return;
     try {
@@ -173,6 +248,8 @@ export default function AdminActivityList() {
       </div>
 
       {/* PORTAL: ADD ISSUE MODAL */}
+      {/* createPortal(elemen, document.body) = render popup langsung di <body>, di luar kartu ini.
+          Syarat "mounted" memastikan kode hanya jalan di browser (document belum ada di server). */}
       {mounted && isModalOpen && createPortal(
         <AdminIssueModal onClose={() => setIsModalOpen(false)} onSave={handleAdd} />,
         document.body
@@ -185,6 +262,8 @@ export default function AdminActivityList() {
       )}
 
       {/* PORTAL: ISSUE DETAIL MODAL */}
+      {/* (Tidak memakai createPortal di sini karena AdminIssueDetailModal sudah memanggil createPortal sendiri.)
+          Tombol hapus di detail: tutup detail dulu, lalu buka konfirmasi hapus untuk isu yang sama. */}
       {mounted && viewingIssue && (
         <AdminIssueDetailModal
           item={viewingIssue}

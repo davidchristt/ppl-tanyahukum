@@ -1,3 +1,9 @@
+// =====================================================================
+// Endpoint: /api/regulations/download
+// Method  : GET (unduh file PDF regulasi lewat server kita sebagai perantara/proxy)
+// Ringkasan: server mengambil PDF dari storage (Supabase/R2) lalu mengirimkannya ke browser
+//            sebagai file unduhan, karena atribut `download` pada link beda domain tidak jalan.
+// =====================================================================
 import { NextResponse } from "next/server";
 
 // Batas ukuran file yang diproksikan (cegah memori server habis)
@@ -9,6 +15,23 @@ const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
  * with Content-Disposition: attachment so the browser downloads it.
  * This bypasses the cross-origin restriction that makes the anchor
  * `download` attribute silently open a new tab instead of downloading.
+ */
+/**
+ * [GET /api/regulations/download] — mengunduh PDF regulasi melalui server (proxy).
+ * Dipanggil oleh: components/features/data/DataList.jsx, components/features/data/DocumentDetailModal.jsx,
+ *   dan components/admin/data/AdminDocDetailModal.jsx (fetch(`/api/regulations/download?...`)).
+ * Input (query string): url (alamat file PDF, wajib), name (nama file unduhan, default "document.pdf").
+ * Alur:
+ *  1. url wajib ada → 400.
+ *  2. url harus https dan host-nya supabase.co / r2.dev (atau subdomainnya) → 400 bila tidak.
+ *  3. Server mengambil file tersebut (fetch) tanpa mengikuti redirect.
+ *  4. Gagal diambil → status dari storage (≥400) atau 502 bila berupa redirect.
+ *  5. Ukuran > 100 MB (dari header atau isi sebenarnya) → 413.
+ *  6. Bersihkan nama file dari karakter aneh, lalu kirim PDF dengan header
+ *     Content-Disposition: attachment (memaksa browser mengunduh, bukan membuka).
+ * Balasan: 200 isi file PDF; 400 / 413 / 4xx / 502 / 500 { error }.
+ * Keamanan: daftar host yang diizinkan + redirect tidak diikuti mencegah SSRF
+ *   (penyalahgunaan server kita untuk mengakses alamat lain); batas ukuran mencegah memori habis.
  */
 export async function GET(req) {
   try {
@@ -62,6 +85,7 @@ export async function GET(req) {
     if (buffer.byteLength > MAX_DOWNLOAD_BYTES) {
       return NextResponse.json({ error: "Ukuran dokumen terlalu besar" }, { status: 413 });
     }
+    // Ganti karakter selain huruf, angka, titik, garis bawah, strip, dan spasi dengan "_" (cegah header rusak)
     const safeFileName = fileName.replace(/[^a-zA-Z0-9._\- ]/g, "_");
 
     return new NextResponse(buffer, {

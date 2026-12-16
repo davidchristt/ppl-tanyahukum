@@ -1,15 +1,42 @@
 "use client";
+// File ini berisi UsagePanel: isi tab "Penggunaan" di pop-up Profil. Menampilkan paket
+// (Basic/Pro), kuota pertanyaan hari ini, model AI yang paling sering dipakai 30 hari
+// terakhir, dan status ketersediaan tiap model. Semua data diambil dari GET /api/usage.
+// File ini dipecah menjadi beberapa komponen kecil (Bar, Section, PlanSection, dst.).
 
 import { useCallback, useEffect, useState } from "react";
 import { formatResetTime } from "@/components/features/chat/LimitNotice";
 
-const dateFmt = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" });
-const timeFmt = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" });
-const numFmt = new Intl.NumberFormat("id-ID");
-const compactFmt = new Intl.NumberFormat("id-ID", { notation: "compact", maximumFractionDigits: 1 });
+// Alat format bawaan JavaScript (Intl) dengan gaya Indonesia ("id-ID").
+// Dibuat sekali di luar komponen supaya tidak dibuat ulang setiap render.
+const dateFmt = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" }); // contoh: "16 Desember 2026"
+const timeFmt = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }); // contoh: "14.05"
+const numFmt = new Intl.NumberFormat("id-ID"); // contoh: 12345 → "12.345"
+const compactFmt = new Intl.NumberFormat("id-ID", { notation: "compact", maximumFractionDigits: 1 }); // contoh: 12500 → "12,5 rb"
+/**
+ * fmtDate — mengubah teks tanggal ISO menjadi tanggal berbahasa Indonesia.
+ * Dipakai oleh: PlanSection di file ini.
+ * Alur:
+ *  1. Jika iso kosong, kembalikan "—"; jika ada, format dengan dateFmt.
+ */
 const fmtDate = (iso) => (iso ? dateFmt.format(new Date(iso)) : "—");
+/**
+ * fmtTime — mengubah teks waktu ISO menjadi jam:menit.
+ * Dipakai oleh: RefreshButton di file ini ("Diperbarui 14.05").
+ * Alur:
+ *  1. Jika iso kosong, kembalikan "—"; jika ada, format dengan timeFmt.
+ */
 const fmtTime = (iso) => (iso ? timeFmt.format(new Date(iso)) : "—");
 
+/**
+ * untilText — membuat teks sisa waktu sampai suatu saat, mis. "3 jam 20 menit lagi".
+ * Dipakai oleh: QuotaSection di file ini (keterangan "Direset ...").
+ * Alur:
+ *  1. Hitung selisih milidetik antara waktu tujuan dan sekarang.
+ *  2. Jika sudah lewat / 0, kembalikan "sebentar lagi".
+ *  3. Ubah ke jam (3.600.000 ms) dan menit (60.000 ms); jika jam 0 tampilkan menit saja.
+ * Catatan: tanda _ pada 3_600_000 hanya pemisah angka agar mudah dibaca (sama dengan 3600000).
+ */
 function untilText(iso) {
   const ms = new Date(iso).getTime() - Date.now();
   if (ms <= 0) return "sebentar lagi";
@@ -18,7 +45,20 @@ function untilText(iso) {
   return h > 0 ? `${h} jam ${m} menit lagi` : `${m} menit lagi`;
 }
 
+/**
+ * Bar — batang progres horizontal (seperti bar loading) untuk menunjukkan persentase.
+ * Dipakai oleh: QuotaSection, ModelSection, dan AvailabilitySection di file ini.
+ * Props:
+ *  - pct: persentase terisi (0–100).
+ *  - tone: warna batang: "blue" (default), "red", "amber", atau "green".
+ * State: tidak ada.
+ * Alur:
+ *  1. Pilih kelas warna Tailwind sesuai tone.
+ *  2. Gambar wadah abu-abu, lalu batang berwarna selebar pct%.
+ * Catatan: lebar dibatasi maksimal 100%, dan bila pct > 0 minimal 2% supaya batang kecil tetap terlihat.
+ */
 function Bar({ pct, tone = "blue" }) {
+  // Objek {...}[tone] = cara singkat memilih satu nilai dari objek berdasarkan kunci `tone`.
   const color = { blue: "bg-blue-600", red: "bg-red-500", amber: "bg-amber-500", green: "bg-emerald-500" }[tone];
   return (
     <div className="h-2 w-full rounded-full bg-gray-100 dark:bg-slate-800 overflow-hidden" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
@@ -27,6 +67,17 @@ function Bar({ pct, tone = "blue" }) {
   );
 }
 
+/**
+ * Section — kotak berbingkai dengan judul di kiri atas dan keterangan kecil di kanan atas.
+ * Dipakai oleh: QuotaSection, ModelSection, dan AvailabilitySection di file ini.
+ * Props:
+ *  - title: judul kotak.
+ *  - hint: keterangan kecil di kanan (opsional).
+ *  - children: isi kotak (apa pun yang ditulis di antara <Section> ... </Section>).
+ * State: tidak ada.
+ * Alur:
+ *  1. Tampilkan judul dan (bila ada) hint, lalu isi kotak di bawahnya.
+ */
 function Section({ title, hint, children }) {
   return (
     <section className="rounded-2xl border border-gray-200 dark:border-slate-700 p-5">
@@ -39,8 +90,22 @@ function Section({ title, hint, children }) {
   );
 }
 
+/**
+ * PlanSection — kotak info paket langganan (Basic/Pro) beserta tombol upgrade/perpanjang.
+ * Dipakai oleh: UsagePanel di file ini.
+ * Props:
+ *  - plan: data paket dari /api/usage, berisi { tier, name, status, expiresAt, noExpiry, ... }.
+ * State: tidak ada.
+ * Alur:
+ *  1. Tentukan apakah user Pro.
+ *  2. Susun teks keterangan: Pro tanpa batas waktu / Pro aktif hingga tanggal X /
+ *     Pro sudah berakhir / Basic dengan kuota harian terbatas.
+ *  3. Tampilkan tombol "Upgrade ke Pro" atau "Perpanjang" (disembunyikan bila Pro tanpa tanggal berakhir).
+ *  4. Tombol mengirim event "open-subscription"; AppShell mendengarnya lalu membuka SubscriptionList.
+ */
 function PlanSection({ plan }) {
   const pro = plan.tier === "PRO";
+  // Ternary bersarang (a ? b : c ? d : e) dibaca seperti if / else if / else.
   const caption = pro
     ? plan.noExpiry ? "Tanpa tanggal berakhir" : `Aktif hingga ${fmtDate(plan.expiresAt)}`
     : plan.status === "berakhir" ? `Pro berakhir ${fmtDate(plan.expiresAt)}` : "Kuota harian terbatas";
@@ -64,8 +129,22 @@ function PlanSection({ plan }) {
   );
 }
 
+/**
+ * QuotaSection — kotak "Pertanyaan hari ini": berapa pertanyaan sudah dipakai dari batas harian.
+ * Dipakai oleh: UsagePanel di file ini.
+ * Props:
+ *  - quota: data kuota dari /api/usage, berisi { used, limit, remaining, resetsAt }.
+ *    limit === null berarti tanpa batas (paket Pro).
+ * State: tidak ada.
+ * Alur:
+ *  1. Hitung persentase pemakaian (0 bila tanpa batas).
+ *  2. Tampilkan angka "terpakai / batas" (∞ bila tanpa batas).
+ *  3. Tampilkan Bar: biru < 70%, kuning ≥ 70%, merah ≥ 90%.
+ *  4. Jika ≥ 70%, tampilkan peringatan sisa kuota dan ajakan upgrade.
+ */
 function QuotaSection({ quota }) {
   const unlimited = quota.limit === null;
+  // !quota.limit juga mencegah pembagian dengan 0 bila limit bernilai 0.
   const pct = unlimited || !quota.limit ? 0 : (quota.used / quota.limit) * 100;
   return (
     <Section title="Pertanyaan hari ini" hint={`Direset ${untilText(quota.resetsAt)}`}>
@@ -88,8 +167,23 @@ function QuotaSection({ quota }) {
   );
 }
 
+/**
+ * ModelSection — kotak "Model yang Anda pakai": jumlah pertanyaan per model AI selama 30 hari terakhir.
+ * Dipakai oleh: UsagePanel di file ini.
+ * Props:
+ *  - models: daftar model dari /api/usage; tiap item punya { model, name, last30Days, inputTokens, outputTokens, ... }.
+ *  - untracked: { today, last30Days } = jumlah pertanyaan lama yang tidak tercatat modelnya.
+ * State: tidak ada.
+ * Alur:
+ *  1. Buang model yang tidak dipakai (0 pertanyaan), lalu urutkan dari yang paling sering.
+ *  2. Jumlahkan semua pertanyaan untuk menghitung porsi tiap model.
+ *  3. Tampilkan nama model, jumlah pertanyaan, jumlah token, dan Bar porsinya.
+ *  4. Jika ada pertanyaan tanpa data model, tampilkan catatan kecil di bawah.
+ */
 function ModelSection({ models, untracked }) {
+  // filter = saring; sort((a, b) => b - a) = urutkan dari besar ke kecil.
   const rows = models.filter((m) => m.last30Days > 0).sort((a, b) => b.last30Days - a.last30Days);
+  // reduce = menjumlahkan semua last30Days menjadi satu angka (n dimulai dari 0).
   const total = rows.reduce((n, m) => n + m.last30Days, 0);
   return (
     <Section title="Model yang Anda pakai" hint="30 hari terakhir">
@@ -120,6 +214,20 @@ function ModelSection({ models, untracked }) {
 // Batas Groq berlaku per menit: data lebih dari 1 menit dianggap sudah pulih.
 const FRESH_MS = 60_000;
 
+/**
+ * AvailabilitySection — kotak "Status model": apakah tiap model AI sedang tersedia, hampir habis, atau kena limit.
+ * Dipakai oleh: UsagePanel di file ini.
+ * Props:
+ *  - availability: daftar status dari /api/usage; tiap item punya { model, name, status, cooldownReason,
+ *    cooldownUntil, daily: { warning, percent, source }, rateLimit: { observedAt, limitTokens, remainingTokens, ... } }.
+ * State: tidak ada.
+ * Alur (untuk setiap model):
+ *  1. limited = status bukan "tersedia" (titik merah).
+ *  2. near = masih tersedia tapi kuota harian seluruh aplikasi ≥ 70% (titik kuning).
+ *  3. fresh = data sisa token Groq dicatat kurang dari 1 menit lalu → hitung "kapasitas menit ini".
+ *  4. Tampilkan teks status yang sesuai dan Bar (kuota harian bila near, atau kapasitas bila fresh).
+ * Catatan: status ini milik bersama semua pengguna, bukan hanya user yang login.
+ */
 function AvailabilitySection({ availability }) {
   return (
     <Section title="Status model" hint="Dipakai bersama semua pengguna">
@@ -164,6 +272,17 @@ function AvailabilitySection({ availability }) {
   );
 }
 
+/**
+ * RefreshButton — tombol "Muat ulang" untuk mengambil ulang data penggunaan.
+ * Dipakai oleh: UsagePanel di file ini.
+ * Props:
+ *  - loading: true = ikon berputar, tombol nonaktif, tulisan "Memuat…".
+ *  - onClick: fungsi yang dijalankan saat tombol diklik (UsagePanel memberi fungsi `load`).
+ *  - at: waktu data terakhir dibuat server (ISO); ditampilkan sebagai "Diperbarui jam:menit".
+ * State: tidak ada.
+ * Alur:
+ *  1. Tampilkan ikon panah melingkar (berputar saat loading) dan teks sesuai keadaan.
+ */
 function RefreshButton({ loading, onClick, at }) {
   return (
     <button
@@ -186,11 +305,39 @@ function RefreshButton({ loading, onClick, at }) {
   );
 }
 
+/**
+ * UsagePanel — panel utama tab "Penggunaan": mengambil data dari server lalu menyusun semua kotak di atas.
+ * Dipakai oleh: components/features/profile/ProfileModal.jsx (saat tab Penggunaan aktif).
+ * Props: tidak ada.
+ * State:
+ *  - data: seluruh balasan /api/usage (null = belum ada data).
+ *  - error: pesan kesalahan ("" = tidak ada).
+ *  - loading: true selama mengambil data (awalnya true karena langsung memuat).
+ * Alur:
+ *  1. Saat pertama tampil, panggil load untuk mengambil data.
+ *  2. Selama data belum ada, tampilkan "Memuat data penggunaan…".
+ *  3. Setelah ada, tampilkan PlanSection, QuotaSection, ModelSection, AvailabilitySection.
+ *  4. Tombol RefreshButton memanggil load lagi kapan saja.
+ */
 export default function UsagePanel() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
+  /**
+   * load — mengambil data penggunaan terbaru dari server.
+   * Dipakai oleh: useEffect di bawah (saat panel pertama tampil) dan RefreshButton (onClick).
+   * API: GET /api/usage (cookie login ikut otomatis karena alamatnya sama), cache: "no-store" = selalu ambil data baru.
+   *   Balasan: { generatedAt, plan: { tier, name, status, expiresAt, noExpiry, lastPaymentAt, durationDays, price },
+   *   quota: { used, limit, remaining, resetsAt }, models: [...], untracked: { today, last30Days },
+   *   availability: [...], fallbackOrder: [...] }. Gagal → { error }.
+   * Alur:
+   *  1. Nyalakan loading dan hapus error lama.
+   *  2. Ambil data; jika status bukan OK, lempar Error dengan pesan dari server.
+   *  3. Simpan data ke state, atau simpan pesan error bila gagal. Loading dimatikan di finally.
+   * Catatan: useCallback(..., []) membuat fungsi ini tetap sama di setiap render, sehingga
+   *   aman dijadikan dependensi useEffect di bawah (tidak memicu pengambilan data berulang).
+   */
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -206,6 +353,7 @@ export default function UsagePanel() {
     }
   }, []);
 
+  // Ambil data sekali saat panel muncul. Karena `load` tidak pernah berubah (useCallback), efek ini tidak jalan ulang.
   useEffect(() => {
     load();
   }, [load]);

@@ -1,8 +1,28 @@
 "use client";
+// File ini berisi ForgotPasswordForm: formulir "Lupa Password?" yang meminta server
+// mengirim link reset kata sandi ke email pengguna. Setelah terkirim, tombol dikunci
+// selama 30 detik (hitung mundur) agar pengguna tidak mengirim berkali-kali.
 
 import { useState, useEffect } from "react";
 import { requestPasswordReset } from "@/lib/client/auth";
 
+/**
+ * ForgotPasswordForm — formulir untuk meminta link reset kata sandi lewat email.
+ * Dipakai oleh: components/features/auth/AuthModal.jsx (saat mode === "forgot-password").
+ * Props:
+ *  - onSwitchToLogin: kembali ke formulir login (tombol "Kembali ke Masuk").
+ * State:
+ *  - email: isi kolom email.
+ *  - loading: true selama menunggu balasan server.
+ *  - message: pesan sukses berwarna hijau ("" = belum ada).
+ *  - error: pesan kesalahan berwarna merah ("" = tidak ada).
+ *  - countdown: sisa detik sebelum boleh mengirim ulang (0 = boleh kirim).
+ * Alur:
+ *  1. Pengguna mengisi email lalu klik tombol → handleSubmit.
+ *  2. Email dicek (wajib & formatnya benar), lalu dikirim ke server.
+ *  3. Jika sukses, tampilkan pesan hijau dan mulai hitung mundur 30 detik.
+ *  4. Selama hitung mundur, kolom email dan tombol dinonaktifkan.
+ */
 export default function ForgotPasswordForm({ onSwitchToLogin }) {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -11,16 +31,35 @@ export default function ForgotPasswordForm({ onSwitchToLogin }) {
   const [countdown, setCountdown] = useState(0);
 
   // Timer logic
+  // Efek ini jalan ulang setiap kali `countdown` berubah. Selama masih > 0,
+  // pasang timer yang mengurangi countdown 1 angka setiap 1000 ms (1 detik).
   useEffect(() => {
     let timer;
     if (countdown > 0) {
       timer = setInterval(() => {
+        // prev => prev - 1 : ambil nilai terbaru countdown lalu kurangi 1 (lebih aman daripada countdown - 1).
         setCountdown((prev) => prev - 1);
       }, 1000);
     }
+    // Cleanup: hentikan timer lama sebelum efek jalan lagi / komponen ditutup, agar timer tidak menumpuk.
     return () => clearInterval(timer);
   }, [countdown]);
 
+  /**
+   * handleSubmit — memvalidasi email lalu meminta server mengirim link reset kata sandi.
+   * Dipakai oleh: tombol "Kirim Link Reset" (onClick).
+   * API: requestPasswordReset → POST /api/auth/forgot-password, body { email },
+   *   balasan { message } (pesan umum yang sama walau email tidak terdaftar; saat development
+   *   juga ada `resetUrl`). Gagal → { error }.
+   * Alur:
+   *  1. Cegah perilaku bawaan form (reload halaman) bila ada event.
+   *  2. Cek email wajib diisi dan formatnya benar; jika tidak, tampilkan error lalu berhenti.
+   *  3. Nyalakan loading, kosongkan pesan lama, kirim permintaan.
+   *  4. Sukses → tampilkan pesan dari server dan mulai hitung mundur 30 detik.
+   *  5. Gagal → tampilkan error. Loading dimatikan di finally.
+   * Catatan: server sengaja membalas pesan yang sama untuk email terdaftar maupun tidak,
+   *   supaya orang lain tidak bisa menebak email siapa saja yang punya akun.
+   */
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     
@@ -30,6 +69,7 @@ export default function ForgotPasswordForm({ onSwitchToLogin }) {
     }
 
     // Basic email validation
+    // Regex ini artinya: ada teks tanpa spasi, lalu "@", lalu teks, lalu ".", lalu teks (mis. nama@email.com).
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       setError("Format email tidak valid");
@@ -53,6 +93,14 @@ export default function ForgotPasswordForm({ onSwitchToLogin }) {
     }
   };
 
+  /**
+   * getButtonText — menentukan tulisan di tombol kirim sesuai keadaan saat ini.
+   * Dipakai oleh: <span> di dalam tombol kirim pada JSX di bawah.
+   * Alur:
+   *  1. Sedang loading → "Mengirim...".
+   *  2. Masih hitung mundur → "Kirim Ulang dalam Ns".
+   *  3. Selain itu → "Kirim Link Reset".
+   */
   const getButtonText = () => {
     if (loading) return "Mengirim...";
     if (countdown > 0) return `Kirim Ulang dalam ${countdown}s`;
